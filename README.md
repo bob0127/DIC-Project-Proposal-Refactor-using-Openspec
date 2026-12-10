@@ -1,54 +1,55 @@
 # Hybrid TPA-Agent (Hybrid Technical & Price Action Agent)
 
-> **結合確定性供需區演算法、機器學習勝率預測與 LLM 推理之短線交易智慧代理人系統**
+> **結合確定性供需區演算法、機器學習勝率預測與 LLM 推理之智慧交易代理人系統（支援台股 TWSE/TPEx、美股與加密貨幣）**
 > 
-> *A Decoupled Hybrid Intelligent Trading Agent combining Deterministic Spatial Supply & Demand Algorithms, XGBoost Win-Rate Prediction, and LLM Contextual Reasoning with Dynamic Risk Management.*
+> *A Decoupled Hybrid Intelligent Trading Agent combining Deterministic Spatial Supply & Demand Algorithms, Triple-Barrier XGBoost Win-Rate Estimation, Live LLM Chain-of-Thought Reasoning, and Dynamic Risk Management.*
 
 [![OpenSpec Spec-Driven](https://img.shields.io/badge/OpenSpec-Spec--Driven%20v2.0-blue.svg)](./openspec)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
 [![XGBoost](https://img.shields.io/badge/ML-XGBoost-orange.svg)](https://xgboost.readthedocs.io/)
-[![Architecture](https://img.shields.io/badge/Architecture-4--Tier%20Decoupled-purple.svg)](#系統架構-system-architecture)
+[![Tests](https://img.shields.io/badge/Unit%20Tests-24%20Passed-brightgreen.svg)](#測試與規範驗證-testing--validation)
+[![IEEE Paper](https://img.shields.io/badge/Paper-IEEEtran%20LaTeX-informational.svg)](./conference_101719.tex)
 
 ---
 
 ## 📖 專案概述 (Project Overview)
 
-在現代金融市場（特別是加密貨幣與美股日內短線與當沖市場）中，非專業交易員普遍面臨**認知負荷過載、資訊雜訊過多與情緒性決策（FOMO、恐懼、貪婪）**的困境。
+在現代金融市場（包含台灣股市上市/上櫃個股、ETF 與高波動加密貨幣）中，非專業交易員普遍面臨**認知負荷過載、資訊雜訊過多與情緒性決策（FOMO、恐懼、貪婪）**的困境。
 
-傳統量化工具多半僅依賴落後型技術指標（如 MA、RSI），缺乏空間感知能力；純機器學習模型將行情視為扁平時序，容易在盤整期產生假訊號；而新興的純金融大型語言模型（LLM）因缺乏精確數值計算能力，極易產生災難性的「數值與空間幻覺（Hallucination）」。
+傳統量化工具多半僅依賴落後型技術指標（如 MA、RSI），缺乏空間感知能力；純機器學習模型將行情視為扁平時序，容易在盤整期過度交易；而純金融大型語言模型（LLM）因缺乏精確數值計算能力，極易產生嚴重的「數值與空間幻覺（Hallucination）」。
 
-為了解決上述核心痛點，本專題提出 **Hybrid TPA-Agent**。本系統採用獨創的**四層解耦混合架構**：
-1. **100% 確定性 Python 空間演算法**：精確計算 Swing Highs/Lows 與成交量分佈供需區（Supply & Demand Zones），杜絕數值與幾何幻覺；
-2. **XGBoost 機器學習勝率引擎**：萃取空間距離與動能特徵，量化突破與反彈的條件勝率；
-3. **LLM 推理與價格行為知識庫**：以 Chain-of-Thought (CoT) 鏈式思維檢驗市場結構（S/R Flip, ChoCh, 流動性陷阱）；
-4. **動態風控與決策引擎**：嚴格把關數學期望值 $E > 0$、非對稱風報比 $RR \ge 2.0$ 與勝率 $\ge 65\%$，輸出透明可審計的交易決策報告。
+為了解決上述核心痛點，本專題提出 **Hybrid TPA-Agent**，採用嚴格解耦的**四層八模組混合架構**：
+1. **100% 確定性 Python 空間演算法**：精確計算 Swing Highs/Lows、水平成交量分佈（Volume Profile）與供需區（Supply & Demand Zones），並追蹤 **S/R Flip（支撐壓力互換）** 與回測次數耗盡狀態。
+2. **XGBoost 機器學習勝率引擎**：以跨股價尺度不變特徵（包含 `atr_pct` 與正規化空間距離）搭配**零前視偏差 Triple-Barrier 標籤法**訓練 8 檔代表性台股三年歷史 K 線，推論延遲低於 10 ms。
+3. **兩段式安全推理（Deterministic Guardrail + Live LLM CoT）**：先由確定性規則護欄攔截破位與高風險型態，再透過 **Google Gemini / OpenAI / Anthropic REST API** 執行五步驟 Chain-of-Thought (CoT) 情境脈絡審查（具備離線安全降級機制）。
+4. **動態風控與決策引擎**：計算動態 ATR 緩衝停損與對向供需區停利，嚴格把關非對稱風報比（$RR \ge 2.0$）與單筆資金風險上限（$\le 2.0\%$），並**無論是否核准進場皆會給出最佳理想回測進場價格（Ideal Entry Price）**，產出可審計的 JSON 與 Markdown 交易決策簡報。
 
 ---
 
 ## 🏛️ 系統架構 (System Architecture)
 
-系統採用嚴格解耦的四層式分塊架構（Tiered Block Architecture），共包含八大核心子模組：
+系統採用四層式分塊架構（Tiered Block Architecture），共包含八大核心子模組：
 
 ![架構圖](./架構圖.png)
 
 ```
 [Layer 1: Input & Data Layer (輸入與資料層)]
-  ├── [1.1] User Preference Block (交易標的、風險承受度、資金比例)
-  └── [1.2] Data Ingestion Engine (即時/歷史 OHLCV 擷取、Volume Profile 計算)
+  ├── [1.1] User Preference Block (交易標的、週期、風險承受度、資金比例)
+  └── [1.2] Data Ingestion Engine (yfinance 台股/美股 + Binance 加密貨幣 + 本地快取 + Volume Profile)
          │
          ▼
 [Layer 2: Core Analytical Engines (核心運算引擎層)]
-  ├── [2.1] Deterministic Price Action & S&D Zone Engine (Swing 點位、供需區標記)
-  └── [2.2] Machine Learning Win-Rate Engine (XGBoost 突破/反彈勝率預測)
+  ├── [2.1] Deterministic Price Action & S&D Zone Engine (Swing 點位、供需區、S/R Flip 狀態機)
+  └── [2.2] Machine Learning Win-Rate Engine (13 維尺度不變空間特徵 + XGBoost 勝率預測)
          │
          ▼
 [Layer 3: LLM Reasoning & Domain Knowledge Layer (推理與知識層)]
-  ├── [3.1] Domain Knowledge Base (價格行為學規則庫、S/R 轉換機制、流動性陷阱)
-  └── [3.2] Planner & Reasoning Agent (Chain-of-Thought 多步驟情境語意推理)
+  ├── [3.1] Domain Knowledge Base (價格行為學五大公理、防幻覺 JSON 系統提示詞)
+  └── [3.2] Planner & Reasoning Agent (確定性異常護欄 + Gemini/OpenAI/Claude CoT 推理)
          │
          ▼
 [Layer 4: Risk Management & Output Layer (風控與輸出層)]
-  ├── [4.1] Decision & Risk Management Engine (動態停損/停利計算、RR >= 2.0 門檻)
+  ├── [4.1] Decision & Risk Management Engine (動態 ATR 停損、對向停利、RR >= 2.0 與倉位控管)
   └── [4.2] Structured Report Interface (結構化 JSON 與 Markdown 交易決策報告)
 ```
 
@@ -58,162 +59,133 @@
 
 ![流程圖](./流程圖flowchart.png)
 
-### 執行序列
-1. **行情觸發 (Trigger)**：資料引擎定期抓取目標標的（如 BTCUSDT, ETHUSDT）最新完成之 K 線。
-2. **空間幾何分析 (Spatial Analysis)**：確定性演算法計算局部擺動極值，結合 Volume Profile 劃定高成交量供需區塊。
-3. **特徵工程與勝率預測 (ML Inference)**：計算價格與鄰近供需區之幾何距離與技術指標特徵，由 XGBoost 評估突破/反彈勝率。
-4. **領域語意推理 (CoT Reasoning)**：LLM 載入價格行為學規則庫，審查 K 線形態（如 Pinbar、量能吸收、次級結構改變），過濾流動性誘多/誘空陷阱。
-5. **動態風控把關 (Risk Gating)**：動態計算 ATR 緩衝停損位與對向供需區目標價，僅在 $RR \ge 2.0$ 且勝率 $\ge 65\%$ 時核准訊號。
-6. **決策報告產出 (Report Synthesis)**：產出機器可讀的 JSON 與交易員友善的 Markdown 報告，支援 Human-in-the-Loop (HITL) 一鍵確認。
+1. **行情擷取與清洗**：輸入台股代碼（如 `2330`、`0050`、`2603`、`6488`）或加密貨幣（`BTCUSDT`），自動辨識上市 `.TW` / 上櫃 `.TWO` 並清洗 K 線數據。
+2. **空間幾何分析**：確定性演算法標記 Swing 極值與供需區塊，動態更新 S/R Flip 與回測耗盡狀態。
+3. **空間特徵與勝率預測**：萃取 RSI、$\text{ATR}_{\%}$、Volume Z-Score、Pinbar 上下影線比與距離供需區 ATR 倍數，由 XGBoost 推論反彈機率。
+4. **安全護欄與 LLM CoT 審查**：先經過硬規則異常檢查（破位、上方長上影線拋壓、區塊耗盡、勝率不足），通過後呼叫 Live LLM 進行 5 步驟結構與陷阱審查。
+5. **動態風控、理想進場價與報告輸出**：校驗 $RR \ge 2.0$ 與部位規模上限（預設 1.5%、上限 2.0%），同時計算最佳回測掛單價（`ideal_entry_price`、`ideal_stop_loss`、`ideal_take_profit`、`ideal_risk_reward_ratio`），輸出 `APPROVED` 或 `WAIT/NO_TRADE` 決策簡報供 Human-in-the-Loop (HITL) 確認。
 
 ---
 
-## ⚡ 核心演算法虛擬碼 (Core Algorithm)
+## 📊 實證回測成果 (Real TWSE Walk-Forward Benchmark)
 
-```python
-Algorithm: Hybrid Technical & Price Action Agent (Hybrid TPA-Agent)
-Input : Asset Symbol S, Timeframe TF, Historical OHLCV D
-Output: Actionable Trading Setup & Decision Report R
+於 **2023-12-11 至 2026-12-10**（三年 727 根日 K 線，前 60 根預熱）針對 **台積電 (`2330.TW`)** 進行零前視偏差逐根滑動視窗（Walk-Forward）回測，初始資金 `1,000,000 TWD`、單筆風險 `1.5%`、計入單邊 `0.15%` 交易成本（來回 `0.30%`）：
 
-01: raw_data <- DataAcquisition.fetch_ohlcv(S, TF)
-02: demand_zones, supply_zones <- SNR_Engine.detect_zones(raw_data)
-03: current_price <- raw_data.close[-1]
-04: 
-05: features <- FeatureExtractor.extract(raw_data, demand_zones, supply_zones)
-06: win_probability <- ML_Engine.predict_win_rate(features)
-07: 
-08: agent_context <- {current_price, demand_zones, supply_zones, win_probability}
-09: evaluated_plan <- PlannerAgent.reason(agent_context, PriceActionKnowledgeBase)
-10: 
-11: IF evaluated_plan.win_probability >= 0.65 AND evaluated_plan.risk_reward_ratio >= 2.0 THEN
-12:     entry_price <- current_price
-13:     stop_loss   <- evaluated_plan.recommended_stop_loss
-14:     take_profit <- evaluated_plan.recommended_take_profit
-15:     R <- SynthesisEngine.generate_report(
-16:         Status="APPROVED", 
-17:         entry=entry_price, 
-18:         stop_loss=stop_loss, 
-19:         take_profit=take_profit, 
-20:         evidence=evaluated_plan.evidence
-21:     )
-22: ELSE
-23:     R <- SynthesisEngine.generate_report(
-24:         Status="WAIT/NO_TRADE", 
-25:         reason="Risk-to-Reward (< 2.0) or Win Rate (< 0.65) below threshold."
-26:     )
-27: END IF
-28: return R
-```
+| 策略名稱 | 交易次數 | 勝率 (Win Rate) | 平均 RR | 獲利因子 (PF) | 最大回撤 (Max DD) | 總報酬率 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **1. Traditional MA Crossover (SMA 9/21)** | 13 | 69.2% | 2.99:1 | 7.09 | 7.10% | +26.86% |
+| **2. Pure ML (XGBoost Only, Fixed 1.5 RR)** | 98 | 51.0% | 1.50:1 | 1.19 | 16.07% | +19.02% |
+| **3. Hybrid TPA-Agent (Walk-Forward Real)** | **13** | **53.8%** | **3.50:1** | **3.68** | **6.99%** | **+28.89%** |
 
----
-
-## 📊 資料格式契約 (JSON Data Schemas)
-
-### 1. 供需區結構化輸出 (`zone-detection`)
-```json
-{
-  "symbol": "BTCUSDT",
-  "timeframe": "1h",
-  "current_price": 62450.0,
-  "demand_zones": [
-    {
-      "zone_id": "DZ-01",
-      "price_low": 60800.0,
-      "price_high": 61250.0,
-      "volume_poc": 61050.0,
-      "retest_count": 1,
-      "strength": "strong"
-    }
-  ],
-  "supply_zones": [
-    {
-      "zone_id": "SZ-01",
-      "price_low": 64200.0,
-      "price_high": 64650.0,
-      "volume_poc": 64400.0,
-      "retest_count": 0,
-      "strength": "moderate"
-    }
-  ]
-}
-```
-
-### 2. 最終決策報告 (`report-generation`)
-```json
-{
-  "status": "APPROVED",
-  "timestamp": "2026-11-13T21:00:00Z",
-  "symbol": "BTCUSDT",
-  "action": "LONG",
-  "entry_price": 61250.0,
-  "stop_loss": 60550.0,
-  "take_profit": 64200.0,
-  "risk_reward_ratio": 4.21,
-  "ml_win_probability": 0.72,
-  "reasoning_evidence": [
-    "價格回測 1h 強烈需求區 DZ-01，收盤形成帶長下影線之看漲 Pinbar",
-    "低時間級別 (15m) 出現結構改變 (ChoCh) 與量能吸收",
-    "對向第一道阻力區為 SZ-01 (64200.0)，具備 4.21 倍非對稱風報比"
-  ],
-  "risk_control": {
-    "max_capital_risk_pct": 1.5,
-    "position_sizing_units": 0.214
-  }
-}
-```
+* **86.7% 雜訊交易過濾**：相較 Pure ML 過度交易（98 筆），Hybrid TPA-Agent 精選 13 筆高勝算結構機會，將獲利因子從 `1.19` 提升逾 3 倍至 **`3.68`**。
+* **風險回撤減半**：逐日 Mark-to-Market 最大回撤壓低至 **`6.99%`**（遠低於 Pure ML 的 `16.07%`），並取得最高淨報酬 **`+28.89%`**。
 
 ---
 
 ## 📂 專案目錄結構 (Project Structure)
 
-本專案全面導入 **OpenSpec 規範驅動開發 (Spec-Driven Development)** 標準：
-
 ```
 D:\AIoT_final_project\
-├── README.md                                  # 專案總覽與使用說明文件
+├── README.md                                  # 專案總覽與使用指南
 ├── DESIGN.md                                  # 系統設計架構書 (System Design Document)
-├── 架構圖.png                                  # 系統 4 層 8 模組架構圖
-├── 流程圖flowchart.png                         # 交易決策資料流序列圖
-├── Hybrid_TPA_Agent_Final_Project_Proposal.*  # 專案開題提案報告 (PDF/DOCX)
-└── openspec/                                  # OpenSpec 規範驅動開發目錄
-    ├── config.yaml                            # OpenSpec 總設定檔
-    └── changes/
-        └── hybrid-tpa-agent/                  # 核心變更節點 (4/4 Complete, Validated)
-            ├── .openspec.yaml
-            ├── proposal.md                    # 專案動機、變更範圍與 Capabilities
-            ├── design.md                      # 技術實作細節、權衡與風險降級
-            ├── tasks.md                       # 6 階段 17 項可驗證實作任務清單
-            └── specs/                         # 6 大模組標準規格 Delta 文件
-                ├── market-data/spec.md
-                ├── zone-detection/spec.md
-                ├── win-rate-prediction/spec.md
-                ├── reasoning-agent/spec.md
-                ├── risk-management/spec.md
-                └── report-generation/spec.md
+├── conference_101719.tex                      # IEEE 雙欄會議論文完整 LaTeX 原稿
+├── IEEEtran.cls                               # IEEEtran 樣式檔
+├── architecture.png / flowchart.png           # 論文用英文檔名架構圖與流程圖
+├── requirements.txt                           # Python 相依套件清單
+├── .env.example                               # LLM API Key 設定範本 (複製為 .env 使用)
+├── analyze_stock.py                           # ⭐ 互動式 / CLI 任意股票代碼分析工具
+├── run_demo.py                                # 台股多標的端到端展示與 2330.TW 回測腳本
+├── models/
+│   └── tw_stock_xgb.json                      # 8 檔台股三年資料訓練完成之 XGBoost 模型
+├── scripts/
+│   ├── train_tw_stocks.py                     # 抓取台股宇宙歷史 K 線並訓練 XGBoost
+│   └── test_llm_connection.py                 # 測試 Gemini / OpenAI / Anthropic API 連線
+├── src/
+│   ├── pipeline.py                            # 全系統四層管線總管 (HybridTPAAgentPipeline)
+│   ├── data/                                  # [Layer 1] yfinance/Binance 資料擷取 & Volume Profile
+│   ├── engine/                                # [Layer 2.1] 確定性 Swing 點位與 S&D 供需區引擎
+│   ├── ml/                                    # [Layer 2.2] 空間特徵萃取、Triple-Barrier 建構 & XGBoost
+│   ├── agent/                                 # [Layer 3] 價格行為知識庫、LLM REST 客戶端 & CoT 推理
+│   ├── risk/                                  # [Layer 4.1] 動態 ATR 停損停利與倉位管理
+│   ├── report/                                # [Layer 4.2] 結構化 JSON & Markdown 決策報告介面
+│   └── evaluation/                            # Walk-Forward 歷史回測基準評估引擎
+├── tests/                                     # 24 項單元與端到端整合測試套件
+└── openspec/                                  # OpenSpec 規範驅動開發 (Spec-Driven) 文件與規格
 ```
 
 ---
 
 ## 🚀 快速開始 (Quick Start)
 
-### 1. 環境需求
-- Python 3.10+
-- Node.js & OpenSpec CLI (`npm install -g openspec`)
-
-### 2. 安裝相依套件
-```bash
-pip install pandas numpy scikit-learn xgboost pydantic requests
+### 1. 環境與套件安裝
+需求：Python 3.10+
+```powershell
+pip install -r requirements.txt
 ```
 
-### 3. OpenSpec 規範驗證
-本專案已完全通過 OpenSpec 嚴格驗證模式：
-```bash
-# 檢查工作流狀態
+### 2. 設定真實 LLM API（選填，支援無 Key 離線安全降級）
+將 `.env.example` 複製為 `.env` 並填入任一組 API Key（已加入 `.gitignore` 防止外洩）：
+```powershell
+Copy-Item .env.example .env
+```
+支援供應商：
+- **Google Gemini**：填入 `GEMINI_API_KEY`（預設模型 `gemini-3.8-flash`，亦支援 `gemini-3.5-flash-lite`）
+- **OpenAI / 相容端點**：填入 `OPENAI_API_KEY`（選填 `OPENAI_BASE_URL` 支援 DeepSeek / Groq / Ollama）
+- **Anthropic Claude**：填入 `ANTHROPIC_API_KEY`
+
+測試 API 連線：
+```powershell
+python -m scripts.test_llm_connection
+```
+
+### 3. 分析任意股票代碼（互動式 / CLI）
+支援輸入台股 4～6 碼數字（自動辨識上市 `.TW` 與上櫃 `.TWO`）、美股或加密貨幣：
+```powershell
+# 互動式模式（依序輸入代碼、週期與是否回測）
+python analyze_stock.py
+
+# 命令列模式：分析台積電 (2330)、長榮 (2603) + 跑歷史回測
+python analyze_stock.py 2330
+python analyze_stock.py 2603 --timeframe 1d --backtest
+
+# 分析 ETF / 小時線 / 美股 / 加密貨幣
+python analyze_stock.py 00878 -t 1d -w 0.58
+python analyze_stock.py 2317 -t 1h -c 500000
+python analyze_stock.py NVDA --capital 10000
+python analyze_stock.py BTCUSDT -t 1h
+```
+
+### 4. 執行完整演示與重新訓練台股模型
+```powershell
+# 執行台股展示與 2330.TW 三年 Walk-Forward 基準對比
+python run_demo.py
+
+# 重新抓取 8 檔台股三年最新日線並訓練 XGBoost (models/tw_stock_xgb.json)
+python -m scripts.train_tw_stocks
+```
+
+---
+
+## 🧪 測試與規範驗證 (Testing & Validation)
+
+```powershell
+# 執行全部 24 項單元與整合測試
+python -m unittest discover tests
+
+# 檢查 OpenSpec 規範狀態與嚴格驗證
 openspec status --change hybrid-tpa-agent
-
-# 執行嚴格格式與規範校驗
-openspec validate hybrid-tpa-agent --strict
+openspec validate --all --strict
 ```
+
+---
+
+## 📄 IEEE 論文編譯 (Paper Compilation)
+
+專案內附完整撰寫之 IEEE 雙欄會議論文 [conference_101719.tex](file:///d:/AIoT_final_project/conference_101719.tex)。將以下四個檔案打包上傳至 [Overleaf](https://www.overleaf.com/) 即可一鍵編譯 PDF：
+- `conference_101719.tex`
+- `IEEEtran.cls`
+- `architecture.png`
+- `flowchart.png`
 
 ---
 
@@ -221,14 +193,13 @@ openspec validate hybrid-tpa-agent --strict
 
 | 異常情境 | 觸發條件 | 降級防護策略 |
 | :--- | :--- | :--- |
-| **API 連線延遲** | 心跳包延遲 $> 2$ 秒 | **Level 1**：立即凍結新訊號產出，維持既有部位。 |
-| **在途單保護** | 訂單撮合成交 | **Level 2**：立即於交易所伺服器端掛載硬性停損單 (Stop-Loss OCO)。 |
-| **API 斷流** | 網絡連線中斷 $> 30$ 秒 | **Level 3**：觸發本地安全熔斷警報，必要時執行市價強制平倉防護。 |
-| **概念漂移 (OOD)** | 市場波動度 $> 3\sigma$ ATR | 暫停 ML 模型推論，自動轉入觀望安全模式（`WAIT/NO_TRADE`）。 |
+| **結構性破位與矛盾** | 收破需求區下緣、上影線 $>45\%$、回測 $>3$ 次 | **確定性護欄 (`rule_guardrail`)**：不呼叫也不允許 LLM 批准，強制駁回。 |
+| **LLM 離線或逾時** | 未設定金鑰、API 斷線或回傳異常 | **優雅降級 (`rule_fallback`)**：自動切換回確定性五步驟 CoT 推理，管線不中斷。 |
+| **行情斷網備援** | Yahoo Finance / Binance API 無法連線 | 自動載入 `data/cache/` 真實歷史快取（或離線合成數據）。 |
+| **部位風險鎖定** | 任何獲批交易設定 | 單筆最大虧損嚴格鎖定於本金 $\le 2.0\%$（預設 $1.5\%$）且 $RR \ge 2.0$。 |
 
 ---
 
 ## 📜 授權條款 (License)
 
 本專案採用 [MIT License](LICENSE) 授權。
-

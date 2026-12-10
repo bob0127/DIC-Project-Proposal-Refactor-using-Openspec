@@ -1,0 +1,13 @@
+# Environment & Secrets
+.env
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local caches & artifacts
+data/cache/
+*.log

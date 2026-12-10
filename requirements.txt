@@ -1,0 +1,19 @@
+# Core numerical & data
+pandas>=2.0.0
+numpy>=1.24.0
+scipy>=1.10.0
+
+# Machine Learning
+scikit-learn>=1.3.0
+xgboost>=2.0.0
+
+# Data validation & Schemas
+pydantic>=2.0.0
+
+# Market Data Acquisition
+requests>=2.31.0
+ccxt>=4.0.0
+yfinance>=0.2.40
+
+# Testing & Quality
+pytest>=7.4.0
