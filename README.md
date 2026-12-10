@@ -182,7 +182,7 @@ openspec validate --all --strict
 ## 📄 IEEE 論文編譯 (Paper Compilation)
 
 專案內附完整撰寫之 IEEE 雙欄會議論文 [conference_101719.tex](file:///d:/AIoT_final_project/conference_101719.tex)。將以下四個檔案打包上傳至 [Overleaf](https://www.overleaf.com/) 即可一鍵編譯 PDF：
-- `conference_101719.tex`
+- `Hybrid_TPA_Agent.tex`
 - `IEEEtran.cls`
 - `architecture.png`
 - `flowchart.png`
