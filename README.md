@@ -30,7 +30,7 @@
 
 系統採用四層式分塊架構（Tiered Block Architecture），共包含八大核心子模組：
 
-![架構圖](./架構圖.png)
+![架構圖](./architecture.png)
 
 ```
 [Layer 1: Input & Data Layer (輸入與資料層)]
@@ -57,7 +57,7 @@
 
 ## 🔄 核心運作流程 (Execution Workflow)
 
-![流程圖](./流程圖flowchart.png)
+![流程圖](./flowchart.png)
 
 1. **行情擷取與清洗**：輸入台股代碼（如 `2330`、`0050`、`2603`、`6488`）或加密貨幣（`BTCUSDT`），自動辨識上市 `.TW` / 上櫃 `.TWO` 並清洗 K 線數據。
 2. **空間幾何分析**：確定性演算法標記 Swing 極值與供需區塊，動態更新 S/R Flip 與回測耗盡狀態。
