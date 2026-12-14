@@ -353,11 +353,13 @@ class DataIngestionEngine:
                     symbol=norm_symbol, interval=timeframe, limit=limit
                 )
             return self.fetch_yfinance_klines(
-                symbol=norm_symbol, interval=timeframe, period=period, limit=limit
+                symbol=symbol, interval=timeframe, period=period, limit=limit
             )
         except Exception as e:
             if use_cache:
                 cached = self.load_from_cache(norm_symbol, timeframe)
+                if cached is None and norm_symbol.endswith(".TW") and not symbol.strip().upper().endswith(".TW"):
+                    cached = self.load_from_cache(norm_symbol[:-3] + ".TWO", timeframe)
                 if cached is not None:
                     logger.info(f"Loaded cached real historical data for {norm_symbol} ({timeframe}).")
                     return cached.tail(limit).reset_index(drop=True) if limit else cached

@@ -1,7 +1,7 @@
 # Hybrid TPA-Agent - System Design Document (系統設計文件)
 
-> **文件版本 (Version)**：`v1.4.1`  
-> **最後更新 (Last Updated)**：`2026-12-10`  
+> **文件版本 (Version)**：`v1.5.1`  
+> **最後更新 (Last Updated)**：`2026-12-13`  
 > **開發規範 (Methodology)**：OpenSpec Spec-Driven Development (`v2.0.0`)
 
 本文件詳細記錄 **Hybrid TPA-Agent (混合型技術與價格行為交易代理人系統)** 的架構設計、模組實作映射、資料流、核心演算法、資料契約、工程權衡與完整版本演進紀錄。
@@ -48,12 +48,12 @@
 | **[1.1]** | User Preference Block | `analyze_stock.py`, `src/pipeline.py` | 接收標的代碼（自動補齊 `.TW`/`.TWO`）、週期（`1d`/`1h`/`15m`）、總資金與單筆風險上限（預設 1.5%、上限 2.0%）。 |
 | **[1.2]** | Data Ingestion Engine | `src/data/data_ingestion.py`<br>`src/data/volume_profile.py` | `DataIngestionEngine`（yfinance/Binance 擷取、異常清洗、本地快取備援）；`VolumeProfileEngine`（POC、VAH/VAL、HVN/LVN）。 |
 | **[2.1]** | Deterministic S&D Zone Engine | `src/engine/zone_engine.py`<br>`src/engine/models.py` | `ZoneEngine` 標記滾動 Swing High/Low、Base-to-Impulse 供需區、回測計數耗盡（`EXHAUSTED`）與 `S/R Flip` 狀態轉換。 |
-| **[2.2]** | ML Win-Rate Engine | `src/ml/feature_extractor.py`<br>`src/ml/dataset_builder.py`<br>`src/ml/win_rate_model.py` | 萃取 13 維尺度不變特徵（含 `atr_pct` 與 ATR 正規化距離）；`HistoricalDatasetBuilder` 執行無前視偏差 Triple-Barrier 標註；`WinRateClassifier` 以 depth-2 正則化 XGBoost 推論勝率。 |
+| **[2.2]** | ML Win-Rate Engine | `src/ml/feature_extractor.py`<br>`src/ml/dataset_builder.py`<br>`src/ml/win_rate_model.py` | 萃取 13 維尺度不變特徵（含 `atr_pct` 與 ATR 正規化距離）；`HistoricalDatasetBuilder` 執行無前視偏差 Triple-Barrier 標註（支援 `exit_next_day` 隔日強制出場）；`WinRateClassifier` 支援多空對稱勝率推論（`predict_win_rate` / `predict_short_win_rate`）。 |
 | **[3.1]** | Domain Knowledge Base | `src/agent/knowledge_base.py` | `PriceActionKnowledgeBase` 封裝 S/R Flip、ChoCh、Pinbar 吸收、Liquidity Sweep 公理與防幻覺系統提示詞。 |
-| **[3.2]** | Planner & Reasoning Agent | `src/agent/reasoning_agent.py`<br>`src/agent/llm_client.py` | 兩段式推理：先由 `check_anomaly_conflicts()` 執行確定性安全護欄，通過後透過 `LLMClient` 呼叫 Gemini / OpenAI / Anthropic REST API 執行 5 步驟 CoT（異常時優雅降級）。 |
-| **[4.1]** | Decision & Risk Engine | `src/risk/risk_engine.py` | `RiskManagementEngine` 計算 $SL = Z_{\text{low}} - 0.5 \times \text{ATR}_{14}$、$TP = Z_{\text{low}}^{\text{supply}}$、理想回測進場價（`compute_ideal_entry_plan`），驗證 $RR \ge 2.0$ 與勝率門檻並反推部位顆數。 |
-| **[4.2]** | Structured Report Interface | `src/report/report_interface.py` | `ReportInterface` 合成 `StructuredDecisionReport`（含 `reasoning_mode`、`risk_control` 與可讀性 Markdown 簡報）。 |
-| **[Eval]** | Walk-Forward Backtester | `src/evaluation/backtester.py` | `BacktestBenchmark` 逐根無前視偏差回測，對比 SMA 9/21、Pure ML 與 Hybrid TPA-Agent，含雙邊交易成本與逐日 Mark-to-Market Max DD。 |
+| **[3.2]** | Planner & Reasoning Agent | `src/agent/reasoning_agent.py`<br>`src/agent/llm_client.py` | 兩段式推理：支援 `LONG` 與 `SHORT` 雙向安全護欄（`check_anomaly_conflicts` / `check_short_anomaly_conflicts`），通過後透過 `LLMClient` 呼叫 Gemini / OpenAI / Anthropic REST API 執行 5 步驟 CoT（異常時優雅降級）。 |
+| **[4.1]** | Decision & Risk Engine | `src/risk/risk_engine.py` | `RiskManagementEngine` 支援 `evaluate_long_setup` 與 `evaluate_short_setup`（做空 `13:20` 強制平倉）、兩段式 ATR 移動停利（`update_trailing_stop`：1.0R 保本 + 1.5R 啟動 1.2x ATR 移動追蹤）、多單續漲留倉評估（`evaluate_long_continuation`）、理想進場價計算與當沖證交稅減半試算（`calculate_tw_fees`）。 |
+| **[4.2]** | Structured Report Interface | `src/report/report_interface.py` | `ReportInterface` 合成 `StructuredDecisionReport`（含 `reasoning_mode`、`overnight_hold_advice`、`force_close_rule`、稅費減半試算與 Markdown 簡報）。 |
+| **[Eval]** | Walk-Forward Backtester | `src/evaluation/backtester.py` | `BacktestBenchmark` 逐根無前視偏差回測（支援 `day_trade_mode` 多空雙向當沖、`13:20` 空單強制平倉與節省稅金統計），對比 SMA 9/21、Pure ML 與 Hybrid TPA-Agent。 |
 
 ---
 
@@ -199,3 +199,5 @@ Output: Actionable Trading Setup & Decision Report R
 | **v1.3.0** | `2026-12-10` | Hybrid TPA-Agent Team | **真實 Walk-Forward 回測與 Live LLM API 整合**：重寫 `BacktestBenchmark` 為逐根滑動視窗真實管線回測（含交易成本與逐日 Mark-to-Market Max DD，`2330.TW` 取得 Avg RR `3.50:1`、PF `3.68`、+28.89%）；新增多供應商 `LLMClient`（Gemini / OpenAI / Anthropic）與 `.env` 載入，並於 `2330.TW` 完成 Live `gemini-3.8-flash` CoT 實測與 23 項單元測試全數通過。 |
 | **v1.4.0** | `2026-12-10` | Hybrid TPA-Agent Team | **使用者互動體驗與文件全數同步**：新增 `analyze_stock.py` 支援互動式與 CLI 輸入任意股票代碼；新增台股上櫃 `.TWO` 自動偵測備援；同步更新 IEEE 論文 `conference_101719.tex`、`README.md` 與本設計文件 `DESIGN.md`。 |
 | **v1.4.1** | `2026-12-10` | Hybrid TPA-Agent Team | **理想進場價格計畫（Ideal Entry Plan）**：於 `RiskManagementEngine` 新增 `compute_ideal_entry_plan()`，無論當下是否批准進場，皆輸出最佳回測掛單進場價、理想停損/停利與預期風報比，並於 `StructuredDecisionReport` 與 Markdown 簡報顯示（測試擴增至 24/24 全數通過）。 |
+| **v1.5.0** | `2026-12-13` | Hybrid TPA-Agent Team | **台股多空雙向當沖模組與 7 檔高周轉實測**：新增 `SHORT` 供給區放空模組（`13:20` 強制平倉）、多單續漲留倉評估（`evaluate_long_continuation`）、訓練集 `T+1` 隔日強制出貨標籤（`exit_next_day`）、當沖證交稅減半試算（`0.15%` vs `0.30%`），並以 `scripts/benchmark_tw_daytrade.py` 完成 7 檔高周轉台股 `15m` 總和回測（測試擴增至 28/28 全數通過）。 |
+| **v1.5.1** | `2026-12-13` | Hybrid TPA-Agent Team | **兩段式 ATR 移動停利（Trailing Take-Profit）**：將固定止盈升級為 `update_trailing_stop()`（1.0R 保本鎖利、1.5R 啟動 1.2x ATR 單向移動追蹤），同步整合至 `BacktestBenchmark` 與 `ReportInterface`（顯示 `TRAILING_ATR`、保本價與啟動價），7 檔當沖節省稅金達 `$45,763.65 TWD`（測試擴增至 29/29 全數通過）。 |

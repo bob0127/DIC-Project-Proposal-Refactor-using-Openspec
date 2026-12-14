@@ -20,6 +20,9 @@ class BacktestMetrics:
     profit_factor: float
     max_drawdown_pct: float
     total_return_pct: float
+    long_trades: int = 0
+    short_trades: int = 0
+    tax_saved_twd: float = 0.0
     equity_curve: List[float] = field(default_factory=list)
 
 
@@ -51,6 +54,9 @@ class BacktestBenchmark:
         trade_pnls: List[float],
         trade_rrs: List[float],
         equity_curve: List[float],
+        long_trades: int = 0,
+        short_trades: int = 0,
+        tax_saved_twd: float = 0.0,
     ) -> BacktestMetrics:
         if not trade_pnls:
             return BacktestMetrics(
@@ -63,6 +69,9 @@ class BacktestBenchmark:
                 profit_factor=0.0,
                 max_drawdown_pct=0.0,
                 total_return_pct=0.0,
+                long_trades=long_trades,
+                short_trades=short_trades,
+                tax_saved_twd=round(tax_saved_twd, 2),
                 equity_curve=[self.initial_capital],
             )
 
@@ -99,6 +108,9 @@ class BacktestBenchmark:
             profit_factor=profit_factor,
             max_drawdown_pct=round(max_dd, 2),
             total_return_pct=round(total_return, 2),
+            long_trades=long_trades,
+            short_trades=short_trades,
+            tax_saved_twd=round(tax_saved_twd, 2),
             equity_curve=equity_curve,
         )
 
@@ -267,10 +279,16 @@ class BacktestBenchmark:
         timeframe: str = "1d",
         min_win_rate: float = 0.58,
         min_rr_ratio: float = 2.0,
+        direction: str = "AUTO",
+        day_trade_mode: bool = False,
+        short_force_close_hhmm: str = "13:20",
     ) -> BacktestMetrics:
         """
         True walk-forward simulation calling HybridTPAAgentPipeline bar-by-bar
         with zero lookahead bias, CoT anomaly filtering, and dynamic zone SL/TP.
+        Supports bidirectional LONG/SHORT and Taiwan day-trading rules:
+        - SHORT positions are force-closed at 13:20 (same day) with halved 0.15% tax.
+        - LONG positions check continuation score at 13:20 when day_trade_mode=True.
         """
         classifier = self._prepare_classifier(df, symbol, timeframe, min_win_rate)
         pipeline = HybridTPAAgentPipeline(
@@ -287,61 +305,151 @@ class BacktestBenchmark:
         closes = df["close"].values
         highs = df["high"].values
         lows = df["low"].values
+        timestamps = pd.to_datetime(df["timestamp"]).values
 
         equity = self.initial_capital
         equity_curve = [equity]
         trade_pnls: List[float] = []
         trade_rrs: List[float] = []
+        long_trades = 0
+        short_trades = 0
+        tax_saved_total = 0.0
 
         in_pos = False
-        entry_price = sl = tp = units = planned_rr = 0.0
+        pos_side = "LONG"
+        entry_price = initial_sl = active_sl = tp = units = planned_rr = entry_atr = peak_or_trough = 0.0
+        entry_date = None
+        hold_overnight_ok = True
+
+        force_h, force_m = [int(x) for x in short_force_close_hhmm.split(":")]
+
+        def _close_trade(exit_px: float, is_same_day: bool) -> float:
+            nonlocal equity, in_pos, tax_saved_total
+            if pos_side == "LONG":
+                gross_pnl = (exit_px - entry_price) * units
+                risk_d = max(entry_price - initial_sl, 1e-6)
+                realized_rr = (exit_px - entry_price) / risk_d
+            else:
+                gross_pnl = (entry_price - exit_px) * units
+                risk_d = max(initial_sl - entry_price, 1e-6)
+                realized_rr = (entry_price - exit_px) / risk_d
+
+            sell_notional = max(entry_price, exit_px) * units
+            if day_trade_mode and is_same_day:
+                # Halved day-trade tax (0.15% instead of 0.30%) + ~0.171% round-trip brokerage
+                fees = sell_notional * 0.0015 + (entry_price + exit_px) * units * 0.000855
+                tax_saved_total += sell_notional * 0.0015
+            else:
+                fees = (entry_price + exit_px) * units * self.fee_rate
+            net_pnl = gross_pnl - fees
+            equity += net_pnl
+            trade_pnls.append(net_pnl)
+            trade_rrs.append(round(max(planned_rr, realized_rr), 2) if net_pnl > 0 else planned_rr)
+            in_pos = False
+            equity_curve.append(equity)
+            return net_pnl
 
         for t in range(self.warmup_bars, len(df)):
             curr_close = float(closes[t])
             curr_high = float(highs[t])
             curr_low = float(lows[t])
+            curr_ts = pd.Timestamp(timestamps[t])
+            curr_date = curr_ts.date()
+            past_force_close = (curr_ts.hour, curr_ts.minute) >= (force_h, force_m)
 
             if in_pos:
-                if curr_low <= sl:
-                    gross_pnl = (sl - entry_price) * units
-                    fees = (entry_price + sl) * units * self.fee_rate
-                    net_pnl = gross_pnl - fees
-                    equity += net_pnl
-                    trade_pnls.append(net_pnl)
-                    trade_rrs.append(planned_rr)
-                    in_pos = False
-                    equity_curve.append(equity)
-                elif curr_high >= tp:
-                    gross_pnl = (tp - entry_price) * units
-                    fees = (entry_price + tp) * units * self.fee_rate
-                    net_pnl = gross_pnl - fees
-                    equity += net_pnl
-                    trade_pnls.append(net_pnl)
-                    trade_rrs.append(planned_rr)
-                    in_pos = False
-                    equity_curve.append(equity)
-                else:
+                is_same_day = curr_date == entry_date
+                if pos_side == "LONG":
+                    if curr_low <= active_sl:
+                        _close_trade(active_sl, is_same_day)
+                        continue
+                    if day_trade_mode and is_same_day and past_force_close and not hold_overnight_ok:
+                        _close_trade(curr_close, True)
+                        continue
+                    # Update Trailing Take-Profit / Breakeven after bar checks
+                    peak_or_trough = max(peak_or_trough, curr_high)
+                    active_sl = pipeline.risk_engine.update_trailing_stop(
+                        side="LONG",
+                        entry_price=entry_price,
+                        initial_sl=initial_sl,
+                        current_sl=active_sl,
+                        peak_or_trough=peak_or_trough,
+                        atr=entry_atr,
+                    )
                     equity_curve.append(equity + (curr_close - entry_price) * units)
+                else:
+                    if curr_high >= active_sl:
+                        _close_trade(active_sl, is_same_day)
+                        continue
+                    # Mandatory 13:20 force-close for SHORT positions in day-trade mode (or next day safety)
+                    if (day_trade_mode and is_same_day and past_force_close) or (
+                        day_trade_mode and curr_date > entry_date
+                    ):
+                        _close_trade(curr_close, is_same_day)
+                        continue
+                    # Update Trailing Take-Profit / Breakeven for SHORT
+                    peak_or_trough = min(peak_or_trough, curr_low)
+                    active_sl = pipeline.risk_engine.update_trailing_stop(
+                        side="SHORT",
+                        entry_price=entry_price,
+                        initial_sl=initial_sl,
+                        current_sl=active_sl,
+                        peak_or_trough=peak_or_trough,
+                        atr=entry_atr,
+                    )
+                    equity_curve.append(equity + (entry_price - curr_close) * units)
                 continue
 
             equity_curve.append(equity)
+            # Avoid opening intraday SHORT right at/after 13:05
+            if day_trade_mode and (curr_ts.hour, curr_ts.minute) >= (13, 5) and direction.upper() == "SHORT":
+                continue
+
             pipeline.account_balance = equity
             window_df = df.iloc[max(0, t + 1 - self.lookback_window) : t + 1]
+            req_dir = direction
+            if day_trade_mode and (curr_ts.hour, curr_ts.minute) >= (13, 5) and direction.upper() == "AUTO":
+                req_dir = "LONG"
+
             report = pipeline.run(
-                symbol=symbol, timeframe=timeframe, df=window_df, compute_vp=False
+                symbol=symbol, timeframe=timeframe, df=window_df, compute_vp=False, direction=req_dir
             )
 
-            if report.status == "APPROVED":
+            if report.status == "APPROVED" and report.action in ("LONG", "SHORT"):
                 entry_price = report.entry_price
-                sl = report.stop_loss
+                initial_sl = report.stop_loss
+                active_sl = initial_sl
                 tp = report.take_profit
                 planned_rr = report.risk_reward_ratio
                 units = report.risk_control.position_sizing_units
-                if units > 0 and sl < entry_price < tp:
+                pos_side = report.action
+                entry_date = curr_date
+                entry_atr = max(float(np.mean(highs[max(0, t - 14) : t + 1] - lows[max(0, t - 14) : t + 1])), entry_price * 0.005)
+                peak_or_trough = entry_price
+                hold_overnight_ok = (
+                    report.continuation_score is not None and report.continuation_score >= 60.0
+                )
+                valid_geom = (initial_sl < entry_price < tp) if pos_side == "LONG" else (tp < entry_price < initial_sl)
+                if units > 0 and valid_geom:
                     in_pos = True
+                    if pos_side == "LONG":
+                        long_trades += 1
+                    else:
+                        short_trades += 1
 
+        label = (
+            "3. Hybrid TPA-Agent (Day-Trade Bidirectional)"
+            if day_trade_mode
+            else "3. Hybrid TPA-Agent (Walk-Forward Real)"
+        )
         return self._calc_metrics(
-            "3. Hybrid TPA-Agent (Walk-Forward Real)", trade_pnls, trade_rrs, equity_curve
+            label,
+            trade_pnls,
+            trade_rrs,
+            equity_curve,
+            long_trades=long_trades,
+            short_trades=short_trades,
+            tax_saved_twd=tax_saved_total,
         )
 
     def run_comparative_benchmark(
@@ -350,6 +458,8 @@ class BacktestBenchmark:
         symbol: str = "2330.TW",
         timeframe: str = "1d",
         min_win_rate: float = 0.58,
+        direction: str = "AUTO",
+        day_trade_mode: bool = False,
     ) -> Dict[str, BacktestMetrics]:
         if df is None:
             ingestion = DataIngestionEngine()
@@ -358,7 +468,12 @@ class BacktestBenchmark:
         m1 = self.run_ma_crossover(df)
         m2 = self.run_pure_ml(df, symbol=symbol, timeframe=timeframe, min_win_rate=min_win_rate)
         m3 = self.run_hybrid_tpa(
-            df, symbol=symbol, timeframe=timeframe, min_win_rate=min_win_rate
+            df,
+            symbol=symbol,
+            timeframe=timeframe,
+            min_win_rate=min_win_rate,
+            direction=direction,
+            day_trade_mode=day_trade_mode,
         )
 
         return {

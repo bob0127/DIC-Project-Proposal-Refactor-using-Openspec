@@ -20,7 +20,7 @@ class TestPipelineIntegration(unittest.TestCase):
         # 1. Check Output Schema
         self.assertIsInstance(report, StructuredDecisionReport)
         self.assertIn(report.status, ["APPROVED", "WAIT/NO_TRADE"])
-        self.assertIn(report.action, ["LONG", "NO_TRADE"])
+        self.assertIn(report.action, ["LONG", "SHORT", "NO_TRADE"])
         self.assertEqual(report.symbol, "BTCUSDT")
         self.assertEqual(report.timeframe, "1h")
         self.assertGreater(report.entry_price, 0.0)
@@ -36,11 +36,15 @@ class TestPipelineIntegration(unittest.TestCase):
 
         # 4. If approved, verify all strict constraints
         if report.status == "APPROVED":
-            self.assertEqual(report.action, "LONG")
+            self.assertIn(report.action, ["LONG", "SHORT"])
             self.assertGreaterEqual(report.risk_reward_ratio, 2.0)
             self.assertGreaterEqual(report.ml_win_probability, 0.65)
-            self.assertGreater(report.take_profit, report.entry_price)
-            self.assertLess(report.stop_loss, report.entry_price)
+            if report.action == "LONG":
+                self.assertGreater(report.take_profit, report.entry_price)
+                self.assertLess(report.stop_loss, report.entry_price)
+            else:
+                self.assertLess(report.take_profit, report.entry_price)
+                self.assertGreater(report.stop_loss, report.entry_price)
             self.assertGreater(len(report.reasoning_evidence), 0)
         else:
             self.assertEqual(report.action, "NO_TRADE")

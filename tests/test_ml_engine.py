@@ -87,6 +87,14 @@ class TestMLEngine(unittest.TestCase):
         self.assertTrue(0.0 <= metrics["auc_roc"] <= 1.0)
         self.assertTrue(self.classifier.is_real_trained)
 
+    def test_next_day_exit_training_builder(self):
+        from src.ml.dataset_builder import HistoricalDatasetBuilder
+        df = self.ingestion.generate_synthetic_ohlcv(symbol="1303.TW", n_bars=120, timeframe="15m", seed=99)
+        builder = HistoricalDatasetBuilder(forward_horizon=15, exit_next_day=True)
+        X, y, meta = builder.build_from_dataframe(df, symbol="1303.TW", timeframe="15m")
+        self.assertEqual(len(X), len(y))
+        self.assertGreater(len(X), 20)
+
 
 if __name__ == "__main__":
     unittest.main()

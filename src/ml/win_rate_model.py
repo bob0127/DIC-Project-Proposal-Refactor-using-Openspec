@@ -213,6 +213,33 @@ class WinRateClassifier:
             features=features.to_dict(),
         )
 
+    def predict_short_win_rate(
+        self,
+        features: MLFeatureVector,
+    ) -> WinRatePrediction:
+        """
+        Infers conditional short-side rejection probability at a Supply Zone
+        by symmetrically mapping supply/upper-wick/overbought features into
+        the calibrated XGBoost classifier.
+        """
+        mirrored = MLFeatureVector(
+            rsi_14=round(100.0 - features.rsi_14, 2),
+            atr_14=features.atr_14,
+            atr_pct=features.atr_pct,
+            volume_zscore_20=features.volume_zscore_20,
+            momentum_5=round(-features.momentum_5, 4),
+            candle_body_ratio=features.candle_body_ratio,
+            lower_wick_ratio=features.upper_wick_ratio,
+            upper_wick_ratio=features.lower_wick_ratio,
+            dist_to_demand_atr=features.dist_to_supply_atr,
+            dist_to_supply_atr=features.dist_to_demand_atr,
+            in_demand_zone=features.in_supply_zone,
+            in_supply_zone=features.in_demand_zone,
+            demand_retests=features.supply_retests,
+            supply_retests=features.demand_retests,
+        )
+        return self.predict_win_rate(mirrored)
+
     def save(self, filepath: str) -> None:
         if self.model is None:
             raise ValueError("No trained model to save.")

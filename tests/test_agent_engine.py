@@ -245,6 +245,47 @@ class TestAgentEngine(unittest.TestCase):
         self.assertFalse(eval_result.approved)
         self.assertEqual(eval_result.mode_used, "rule_guardrail")
 
+    def test_short_cot_approval_and_breach_rejection(self):
+        # Valid short near supply zone [63000, 63500]
+        short_features = MLFeatureVector(
+            rsi_14=72.0,
+            atr_14=300.0,
+            volume_zscore_20=1.5,
+            momentum_5=0.01,
+            candle_body_ratio=0.25,
+            lower_wick_ratio=0.10,
+            upper_wick_ratio=0.60,
+            dist_to_demand_atr=8.0,
+            dist_to_supply_atr=0.1,
+            in_demand_zone=0,
+            in_supply_zone=1,
+            demand_retests=0,
+            supply_retests=1,
+        )
+        ok_res = self.agent.reason(
+            current_price=63200.0,
+            latest_close=63200.0,
+            zone_result=self.zone_result,
+            features=short_features,
+            ml_prediction=self.high_prob_prediction,
+            direction="SHORT",
+        )
+        self.assertTrue(ok_res.approved)
+        self.assertEqual(ok_res.market_bias, "BEARISH")
+
+        # Breached above supply ceiling (63600 > 63500) -> rejected by guardrail
+        breach_res = self.agent.reason(
+            current_price=63600.0,
+            latest_close=63600.0,
+            zone_result=self.zone_result,
+            features=short_features,
+            ml_prediction=self.high_prob_prediction,
+            direction="SHORT",
+        )
+        self.assertFalse(breach_res.approved)
+        self.assertTrue(breach_res.conflict_detected)
+        self.assertIn("breach", breach_res.conflict_reason.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

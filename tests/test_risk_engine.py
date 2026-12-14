@@ -125,6 +125,56 @@ class TestRiskEngine(unittest.TestCase):
         self.assertEqual(res.ideal_take_profit, 63000.0)
         self.assertGreaterEqual(res.ideal_risk_reward_ratio, 2.0)
 
+    def test_short_setup_and_halved_tax(self):
+        # Short entry at 62800 near supply zone [63000, 63500], ATR=400 -> SL=63700 (risk=900)
+        # Opposing demand high = 60500 (reward=2300) -> RR = 2300/900 = 2.56 >= 2.0
+        res = self.risk_engine.evaluate_short_setup(
+            current_price=62800.0,
+            supply_zone=self.supply_zone,
+            opposing_demand_zone=self.demand_zone,
+            atr=400.0,
+            win_probability=0.72,
+            account_balance=1000000.0,
+        )
+        self.assertEqual(res.status, "APPROVED")
+        self.assertEqual(res.action, TradeAction.SELL_SHORT)
+        self.assertEqual(res.stop_loss, 63700.0)
+        self.assertEqual(res.take_profit, 60500.0)
+        self.assertGreaterEqual(res.risk_reward_ratio, 2.0)
+        self.assertIn("13:20", res.force_close_rule)
+        self.assertGreater(res.day_trade_tax_saved_twd, 0.0)
+        self.assertAlmostEqual(res.overnight_tax_twd, res.day_trade_tax_twd * 2.0, places=1)
+
+    def test_long_continuation_advice(self):
+        cont = self.risk_engine.evaluate_long_continuation(
+            rsi_14=55.0,
+            momentum_5=0.015,
+            volume_zscore_20=1.2,
+            dist_to_supply_atr=2.5,
+            lower_wick_ratio=0.40,
+            upper_wick_ratio=0.10,
+        )
+        self.assertGreaterEqual(cont["continuation_score"], 60.0)
+        self.assertIn("HOLD_OVERNIGHT", cont["overnight_hold_advice"])
+
+    def test_trailing_take_profit_progression(self):
+        # Entry=1000, Initial SL=950 (risk=50), ATR=40 (trail=48)
+        # 1. Before +1.0R (peak=1030): SL remains 950
+        sl1 = self.risk_engine.update_trailing_stop("LONG", 1000.0, 950.0, 950.0, 1030.0, 40.0)
+        self.assertEqual(sl1, 950.0)
+
+        # 2. At +1.0R (peak=1050): Breakeven lock activates (~1003.0)
+        sl2 = self.risk_engine.update_trailing_stop("LONG", 1000.0, 950.0, sl1, 1050.0, 40.0)
+        self.assertGreaterEqual(sl2, 1000.0)
+
+        # 3. At +3.0R (peak=1150): Trailing TP follows peak - 1.2*40 = 1102.0
+        sl3 = self.risk_engine.update_trailing_stop("LONG", 1000.0, 950.0, sl2, 1150.0, 40.0)
+        self.assertEqual(sl3, 1102.0)
+
+        # 4. If price pulls back to 1120, trailing SL never loosens!
+        sl4 = self.risk_engine.update_trailing_stop("LONG", 1000.0, 950.0, sl3, 1120.0, 40.0)
+        self.assertEqual(sl4, 1102.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,8 @@ class HistoricalDatasetBuilder:
         sl_atr_mult: float = 1.0,
         tp_atr_mult: float = 1.5,
         step: int = 1,
+        exit_next_day: bool = False,
+        round_trip_cost_pct: float = 0.0032,  # 0.15% day-trade tax + ~0.17% brokerage
     ):
         self.zone_engine = zone_engine or ZoneEngine(swing_window=4, impulse_threshold_mult=1.3)
         self.feature_extractor = feature_extractor or FeatureExtractor()
@@ -35,6 +37,8 @@ class HistoricalDatasetBuilder:
         self.sl_atr_mult = sl_atr_mult
         self.tp_atr_mult = tp_atr_mult
         self.step = step
+        self.exit_next_day = exit_next_day
+        self.round_trip_cost_pct = round_trip_cost_pct
 
     def build_from_dataframe(
         self,
@@ -86,11 +90,14 @@ class HistoricalDatasetBuilder:
 
             tp = entry + self.tp_atr_mult * atr
 
-            # 3. Walk forward over [t+1 .. t+horizon] to determine first barrier touched
+            # 3. Walk forward over [t+1 .. t+horizon] (or forced T+1 next-day exit)
+            entry_date = pd.Timestamp(timestamps[t]).date()
             label: Optional[int] = None
-            for k in range(t + 1, t + 1 + self.forward_horizon):
+            last_k = min(t + self.forward_horizon, len(df) - 1)
+            for k in range(t + 1, last_k + 1):
                 bar_low = float(lows[k])
                 bar_high = float(highs[k])
+                bar_date = pd.Timestamp(timestamps[k]).date()
 
                 hit_sl = bar_low <= sl
                 hit_tp = bar_high >= tp
@@ -102,13 +109,19 @@ class HistoricalDatasetBuilder:
                     label = 1
                     break
                 elif hit_sl and hit_tp:
-                    # Conservative tie-break inside same bar
                     label = 0
                     break
 
+                # Mandatory T+1 next-day exit during training if exit_next_day=True
+                if self.exit_next_day:
+                    if timeframe in ("1d", "1wk") or bar_date > entry_date:
+                        next_day_close = float(closes[k])
+                        label = 1 if next_day_close > entry * (1.0 + self.round_trip_cost_pct) else 0
+                        break
+
             # Vertical barrier timeout: positive return vs negative return
             if label is None:
-                horizon_close = float(closes[t + self.forward_horizon])
+                horizon_close = float(closes[last_k])
                 label = 1 if horizon_close > entry else 0
 
             feature_rows.append(feat_vec.to_model_dict())

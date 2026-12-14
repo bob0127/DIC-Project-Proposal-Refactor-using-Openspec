@@ -33,6 +33,17 @@ class StructuredDecisionReport(BaseModel):
     ideal_take_profit: float = 0.0
     ideal_risk_reward_ratio: float = 0.0
     ideal_entry_note: str = ""
+    day_trade_tax_twd: float = 0.0
+    overnight_tax_twd: float = 0.0
+    day_trade_tax_saved_twd: float = 0.0
+    brokerage_fee_twd: float = 0.0
+    overnight_hold_advice: Optional[str] = None
+    continuation_score: Optional[float] = None
+    force_close_rule: Optional[str] = None
+    take_profit_mode: str = "TRAILING_ATR"
+    breakeven_price: float = 0.0
+    trailing_activation_price: float = 0.0
+    trailing_stop_distance: float = 0.0
     markdown_report: str
 
 
@@ -57,7 +68,10 @@ class ReportInterface:
 
         if risk_eval.status == "APPROVED" and agent_eval.approved:
             status = "APPROVED"
-            action = "LONG"
+            if risk_eval.action == TradeAction.SELL_SHORT:
+                action = "SHORT"
+            else:
+                action = "LONG"
             rejection_reason = None
             evidence = agent_eval.evidence
         else:
@@ -93,12 +107,29 @@ class ReportInterface:
             f"- **Current Price**: ${current_price:,.2f}",
             f"- **Ideal Entry Price**: **${risk_eval.ideal_entry_price:,.2f}** ({diff_pct:+.2f}% vs. current) — *{risk_eval.ideal_entry_note}*",
             f"  - Ideal Plan -> SL: `${risk_eval.ideal_stop_loss:,.2f}` | TP: `${risk_eval.ideal_take_profit:,.2f}` | Ideal RR: `{risk_eval.ideal_risk_reward_ratio:.2f}:1`",
-            f"- **Immediate Entry SL / TP**: SL `${risk_eval.stop_loss:,.2f}` | TP `${risk_eval.take_profit:,.2f}` | Current RR: `{risk_eval.risk_reward_ratio:.2f}:1` (Threshold: >= {min_rr_ratio:.1f}:1)",
+            f"- **Immediate Entry SL / TP**: SL `${risk_eval.stop_loss:,.2f}` | Target Zone `${risk_eval.take_profit:,.2f}` | Current RR: `{risk_eval.risk_reward_ratio:.2f}:1` (Threshold: >= {min_rr_ratio:.1f}:1)",
+            f"- **Exit Strategy**: `{risk_eval.take_profit_mode}`"
+            + (
+                f" (Breakeven @ `${risk_eval.breakeven_price:,.2f}` | Trail Start @ `${risk_eval.trailing_activation_price:,.2f}` | Trail Offset: `${risk_eval.trailing_stop_distance:,.2f}`)"
+                if risk_eval.trailing_stop_distance > 0
+                else ""
+            ),
             f"- **ML Win Probability**: `{risk_eval.win_probability:.1%}` (Threshold: >= {min_win_rate:.1%})",
             f"- **Position Size**: `{risk_control.position_sizing_units:,.4f}` units (Risk: ${risk_control.risk_capital_usd:,.2f} | {risk_control.max_capital_risk_pct:.1f}% balance)",
-            "",
-            "## 2. Evidence Chain & Price Action Reasoning",
         ]
+
+        if risk_eval.force_close_rule:
+            md_lines.append(f"- **Intraday Short Rule**: `{risk_eval.force_close_rule}`")
+        if risk_eval.overnight_hold_advice:
+            md_lines.append(
+                f"- **Continuation & Hold Advice (Score: {risk_eval.continuation_score:.0f}/100)**: {risk_eval.overnight_hold_advice}"
+            )
+        if risk_eval.day_trade_tax_twd > 0 or risk_eval.overnight_tax_twd > 0:
+            md_lines.append(
+                f"- **TWSE Fee & Halved Tax Estimate**: Day-Trade Tax `0.15%` (`${risk_eval.day_trade_tax_twd:,.2f}`) vs. Standard `0.30%` (`${risk_eval.overnight_tax_twd:,.2f}`) | **Tax Saved**: `${risk_eval.day_trade_tax_saved_twd:,.2f}` | Est. Brokerage: `${risk_eval.brokerage_fee_twd:,.2f}`"
+            )
+
+        md_lines.extend(["", "## 2. Evidence Chain & Price Action Reasoning"])
 
         if status == "APPROVED":
             for ev in evidence:
@@ -134,5 +165,16 @@ class ReportInterface:
             ideal_take_profit=risk_eval.ideal_take_profit,
             ideal_risk_reward_ratio=risk_eval.ideal_risk_reward_ratio,
             ideal_entry_note=risk_eval.ideal_entry_note,
+            day_trade_tax_twd=risk_eval.day_trade_tax_twd,
+            overnight_tax_twd=risk_eval.overnight_tax_twd,
+            day_trade_tax_saved_twd=risk_eval.day_trade_tax_saved_twd,
+            brokerage_fee_twd=risk_eval.brokerage_fee_twd,
+            overnight_hold_advice=risk_eval.overnight_hold_advice,
+            continuation_score=risk_eval.continuation_score,
+            force_close_rule=risk_eval.force_close_rule,
+            take_profit_mode=risk_eval.take_profit_mode,
+            breakeven_price=risk_eval.breakeven_price,
+            trailing_activation_price=risk_eval.trailing_activation_price,
+            trailing_stop_distance=risk_eval.trailing_stop_distance,
             markdown_report=markdown_report,
         )

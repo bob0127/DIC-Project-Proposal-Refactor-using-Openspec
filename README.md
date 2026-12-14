@@ -7,7 +7,7 @@
 [![OpenSpec Spec-Driven](https://img.shields.io/badge/OpenSpec-Spec--Driven%20v2.0-blue.svg)](./openspec)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
 [![XGBoost](https://img.shields.io/badge/ML-XGBoost-orange.svg)](https://xgboost.readthedocs.io/)
-[![Tests](https://img.shields.io/badge/Unit%20Tests-24%20Passed-brightgreen.svg)](#測試與規範驗證-testing--validation)
+[![Tests](https://img.shields.io/badge/Unit%20Tests-29%20Passed-brightgreen.svg)](#測試與規範驗證-testing--validation)
 [![IEEE Paper](https://img.shields.io/badge/Paper-IEEEtran%20LaTeX-informational.svg)](./conference_101719.tex)
 
 ---
@@ -22,7 +22,7 @@
 1. **100% 確定性 Python 空間演算法**：精確計算 Swing Highs/Lows、水平成交量分佈（Volume Profile）與供需區（Supply & Demand Zones），並追蹤 **S/R Flip（支撐壓力互換）** 與回測次數耗盡狀態。
 2. **XGBoost 機器學習勝率引擎**：以跨股價尺度不變特徵（包含 `atr_pct` 與正規化空間距離）搭配**零前視偏差 Triple-Barrier 標籤法**訓練 8 檔代表性台股三年歷史 K 線，推論延遲低於 10 ms。
 3. **兩段式安全推理（Deterministic Guardrail + Live LLM CoT）**：先由確定性規則護欄攔截破位與高風險型態，再透過 **Google Gemini / OpenAI / Anthropic REST API** 執行五步驟 Chain-of-Thought (CoT) 情境脈絡審查（具備離線安全降級機制）。
-4. **動態風控與決策引擎**：計算動態 ATR 緩衝停損與對向供需區停利，嚴格把關非對稱風報比（$RR \ge 2.0$）與單筆資金風險上限（$\le 2.0\%$），並**無論是否核准進場皆會給出最佳理想回測進場價格（Ideal Entry Price）**，產出可審計的 JSON 與 Markdown 交易決策簡報。
+4. **動態風控、多空雙向當沖與兩段式移動停利**：支援做多（`LONG`）與供給區做空（`SHORT`），採用**兩段式 ATR 移動停利**（獲利達 `1.0R` 鎖定保本、達 `1.5R` 啟動 `1.2x ATR` 移動追蹤），並內建**空單 `13:20` 強制平倉**、**多單續漲留倉評估（`HOLD_OVERNIGHT` vs `CLOSE_INTRADAY`）**、**台股當沖證交稅減半試算（`0.15%` vs `0.30%`）**，嚴格把關非對稱風報比（$RR \ge 2.0$）與單筆資金風險上限（$\le 2.0\%$），並**無論是否核准進場皆會給出最佳理想進場價格（Ideal Entry Price）**。
 
 ---
 
@@ -80,6 +80,25 @@
 * **86.7% 雜訊交易過濾**：相較 Pure ML 過度交易（98 筆），Hybrid TPA-Agent 精選 13 筆高勝算結構機會，將獲利因子從 `1.19` 提升逾 3 倍至 **`3.68`**。
 * **風險回撤減半**：逐日 Mark-to-Market 最大回撤壓低至 **`6.99%`**（遠低於 Pure ML 的 `16.07%`），並取得最高淨報酬 **`+28.89%`**。
 
+### B. 高成交量／高周轉率台股 7 檔 15 分鐘當沖基準測試 (`scripts/benchmark_tw_daytrade.py`)
+
+於近一個月（396 根 `15m` 盤中 K 線）針對 7 檔台股高周轉標的執行**多空雙向當沖 + 兩段式 ATR 移動停利回測**（初始資金 `1,000,000 TWD`、做空 `13:20` 強制平倉、計入當沖證交稅減半 `0.15%`）：
+
+| 股票代碼 | Hybrid TPA-Agent 報酬 | Hybrid PF | Hybrid Max DD | Hybrid L/S 筆數 | Pure ML 報酬 | 當沖省下證交稅 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`2330.TW` 台積電** | **+4.80%** | 1.46 | 6.62% | 7 / 10 | -19.80% | \$8,547 |
+| **`2891.TW` 中信金** | **+3.26%** | 1.27 | 4.85% | 5 / 12 | -22.81% | \$10,121 |
+| **`2603.TW` 長榮** | **+2.29%** | 1.18 | 4.74% | 9 / 6 | -14.52% | \$4,819 |
+| **`3231.TW` 緯創** | **+0.63%** | 1.04 | 7.08% | 9 / 11 | -15.68% | \$4,720 |
+| **`1303.TW` 南亞** | -0.38% | 0.92 | 6.43% | 7 / 8 | +1.96% | \$1,865 |
+| **`2317.TW` 鴻海** | -8.35% | 0.54 | 12.70% | 11 / 9 | -25.08% | \$8,874 |
+| **`2303.TW` 聯電** | -8.76% | 0.52 | 11.63% | 9 / 11 | -12.32% | \$6,818 |
+
+* **跨 7 檔總和對比**：
+  * **SMA 9/21 均線交叉**：總交易 `52` 筆 ｜ 平均勝率 `33.2%` ｜ 平均 RR `1.48:1` ｜ 平均 PF `0.97` ｜ 平均報酬 **`-0.75%`**
+  * **Pure ML（無空間與 CoT）**：總交易 `217` 筆 ｜ 平均勝率 `37.9%` ｜ 平均 RR `1.50:1` ｜ 平均 PF `0.59` ｜ 平均 Max DD `17.19%` ｜ 平均報酬 **`-15.46%`**
+  * **Hybrid TPA-Agent（移動停利雙向當沖）**：總已平倉 `117` 筆（開倉 `57` 多 / `67` 空）｜ 平均勝率 **`36.3%`** ｜ 平均 RR **`3.46:1`** ｜ 平均 PF `0.99` ｜ 平均 Max DD `7.72%` ｜ 平均報酬 **`-0.93%`**（趨勢股 `2330`/`2891`/`2603`/`3231` 全數獲利）｜ **累計省下證交稅 `$45,763.65 TWD`**
+
 ---
 
 ## 📂 專案目錄結構 (Project Structure)
@@ -98,7 +117,8 @@ D:\AIoT_final_project\
 ├── models/
 │   └── tw_stock_xgb.json                      # 8 檔台股三年資料訓練完成之 XGBoost 模型
 ├── scripts/
-│   ├── train_tw_stocks.py                     # 抓取台股宇宙歷史 K 線並訓練 XGBoost
+│   ├── train_tw_stocks.py                     # 抓取台股宇宙歷史 K 線並訓練 XGBoost (支援 T+1 出場標籤)
+│   ├── benchmark_tw_daytrade.py               # 7 檔高周轉台股 15m 多空雙向當沖回測對比腳本
 │   └── test_llm_connection.py                 # 測試 Gemini / OpenAI / Anthropic API 連線
 ├── src/
 │   ├── pipeline.py                            # 全系統四層管線總管 (HybridTPAAgentPipeline)
@@ -109,7 +129,7 @@ D:\AIoT_final_project\
 │   ├── risk/                                  # [Layer 4.1] 動態 ATR 停損停利與倉位管理
 │   ├── report/                                # [Layer 4.2] 結構化 JSON & Markdown 決策報告介面
 │   └── evaluation/                            # Walk-Forward 歷史回測基準評估引擎
-├── tests/                                     # 24 項單元與端到端整合測試套件
+├── tests/                                     # 29 項單元與端到端整合測試套件
 └── openspec/                                  # OpenSpec 規範驅動開發 (Spec-Driven) 文件與規格
 ```
 
@@ -148,6 +168,13 @@ python analyze_stock.py
 python analyze_stock.py 2330
 python analyze_stock.py 2603 --timeframe 1d --backtest
 
+# 台股 15m 多空雙向當沖回測與放空分析 (13:20 強制平倉 + 證交稅減半)
+python analyze_stock.py 1303 -t 15m --backtest --day-trade
+python analyze_stock.py 1303 -t 15m --direction short
+
+# 執行 7 檔高周轉台股 15m 多空雙向當沖總和比較
+python -m scripts.benchmark_tw_daytrade
+
 # 分析 ETF / 小時線 / 美股 / 加密貨幣
 python analyze_stock.py 00878 -t 1d -w 0.58
 python analyze_stock.py 2317 -t 1h -c 500000
@@ -169,7 +196,7 @@ python -m scripts.train_tw_stocks
 ## 🧪 測試與規範驗證 (Testing & Validation)
 
 ```powershell
-# 執行全部 24 項單元與整合測試
+# 執行全部 29 項單元與整合測試
 python -m unittest discover tests
 
 # 檢查 OpenSpec 規範狀態與嚴格驗證

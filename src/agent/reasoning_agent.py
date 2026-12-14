@@ -84,6 +84,48 @@ class PlannerAgent:
 
         return False, None
 
+    def check_short_anomaly_conflicts(
+        self,
+        current_price: float,
+        latest_close: float,
+        target_zone: Zone,
+        features: MLFeatureVector,
+        ml_prediction: WinRatePrediction,
+    ) -> Tuple[bool, Optional[str]]:
+        """
+        Rule-based Anomaly Detector for SHORT setups at Supply Zones.
+        """
+        if target_zone.zone_type == ZoneType.SUPPLY:
+            if latest_close > target_zone.price_high:
+                return (
+                    True,
+                    f"Decisive upward breach: Candle closed (${latest_close:,.2f}) above supply zone ceiling "
+                    f"(${target_zone.price_high:,.2f}). Supply has failed and is vulnerable to S/R flip.",
+                )
+
+        if target_zone.zone_type == ZoneType.SUPPLY and features.lower_wick_ratio > 0.45:
+            return (
+                True,
+                f"Bullish underneath absorption: Lower wick ratio ({features.lower_wick_ratio:.1%}) indicates "
+                "strong passive bid support beneath the short setup.",
+            )
+
+        if target_zone.retest_count > 3:
+            return (
+                True,
+                f"Zone exhaustion: Supply Zone {target_zone.zone_id} has been tested {target_zone.retest_count} times; "
+                "resting sell orders are depleted.",
+            )
+
+        if not ml_prediction.meets_threshold:
+            return (
+                True,
+                f"Statistical insufficiency: Predicted short rejection win rate ({ml_prediction.bounce_probability:.1%}) "
+                f"is below the required threshold of {ml_prediction.threshold:.1%}.",
+            )
+
+        return False, None
+
     def _build_rule_based_steps(
         self,
         current_price: float,
@@ -175,13 +217,79 @@ class PlannerAgent:
         features: MLFeatureVector,
         ml_prediction: WinRatePrediction,
         recent_bars: Optional[pd.DataFrame] = None,
+        direction: str = "LONG",
     ) -> AgentEvaluationResult:
         """
-        Executes 5-step Chain-of-Thought (CoT) reasoning to validate the setup.
-        1. Runs deterministic anomaly guardrails (cannot be overridden by LLM).
-        2. Invokes real LLM API when `use_llm=True` and API key is configured.
-        3. Falls back safely to deterministic CoT reasoning if offline or unconfigured.
+        Executes 5-step Chain-of-Thought (CoT) reasoning to validate LONG or SHORT setups.
         """
+        direction = direction.upper()
+        if direction == "SHORT":
+            target_zone = zone_result.supply_zones[0] if zone_result.supply_zones else None
+            opposing_zone = zone_result.demand_zones[0] if zone_result.demand_zones else None
+            if not target_zone:
+                return AgentEvaluationResult(
+                    approved=False,
+                    reasoning_steps=["Step 1: No active supply zone found within reasonable horizon."],
+                    evidence=[],
+                    conflict_detected=True,
+                    conflict_reason="Absence of foundational supply zone structure for SHORT.",
+                    market_bias="NEUTRAL",
+                    mode_used="rule_guardrail",
+                )
+            has_conflict, conflict_reason = self.check_short_anomaly_conflicts(
+                current_price=current_price,
+                latest_close=latest_close,
+                target_zone=target_zone,
+                features=features,
+                ml_prediction=ml_prediction,
+            )
+            reasoning_steps = [
+                f"Step 1 [Spatial Placement - SHORT]: Price at ${current_price:,.2f} vs Supply Zone {target_zone.zone_id} (${target_zone.price_low:,.2f} - ${target_zone.price_high:,.2f}).",
+                f"Step 2 [Candle Anatomy]: Upper wick ratio is {features.upper_wick_ratio:.1%}, Volume Z-score is {features.volume_zscore_20:+.2f} std.",
+                f"Step 3 [ML Win-Rate Audit]: XGBoost short rejection probability is {ml_prediction.bounce_probability:.1%} (Threshold: {ml_prediction.threshold:.1%}).",
+            ]
+            if has_conflict:
+                reasoning_steps.append(f"Step 4 [Conflict Check]: FAILED - {conflict_reason}")
+                reasoning_steps.append("Step 5 [Final Recommendation]: REJECT - Short anomaly detected.")
+                return AgentEvaluationResult(
+                    approved=False,
+                    reasoning_steps=reasoning_steps,
+                    evidence=[],
+                    conflict_detected=True,
+                    conflict_reason=conflict_reason,
+                    market_bias="BULLISH" if "breach" in conflict_reason else "NEUTRAL",
+                    mode_used="rule_guardrail",
+                )
+            if self.use_llm and self.llm_client.is_configured:
+                try:
+                    return self._call_llm_reasoner(
+                        symbol=f"{zone_result.symbol} (SHORT)",
+                        current_price=current_price,
+                        target_zone=target_zone,
+                        opposing_zone=opposing_zone,
+                        features=features,
+                        ml_prediction=ml_prediction,
+                        recent_bars=recent_bars,
+                    )
+                except Exception as e:
+                    logger.warning(f"LLM API call failed ({e}); falling back to deterministic CoT reasoner.")
+
+            reasoning_steps.append("Step 4 [Conflict Check]: PASSED - Valid Supply Zone rejection setup.")
+            reasoning_steps.append("Step 5 [Final Recommendation]: APPROVED - SHORT setup (mandatory 13:20 intraday close).")
+            evidence = [
+                f"Price respects Supply Zone {target_zone.zone_id} [${target_zone.price_low:,.2f} - ${target_zone.price_high:,.2f}]",
+                f"XGBoost short rejection probability: {ml_prediction.bounce_probability:.1%}",
+            ]
+            return AgentEvaluationResult(
+                approved=True,
+                reasoning_steps=reasoning_steps,
+                evidence=evidence,
+                conflict_detected=False,
+                conflict_reason=None,
+                market_bias="BEARISH",
+                mode_used="rule_fallback",
+            )
+
         target_zone = zone_result.demand_zones[0] if zone_result.demand_zones else None
         opposing_zone = zone_result.supply_zones[0] if zone_result.supply_zones else None
 
