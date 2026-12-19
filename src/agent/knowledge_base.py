@@ -82,6 +82,7 @@ class PriceActionKnowledgeBase:
         volume_zscore: float,
         demand_retests: int,
         recent_bars: Optional[pd.DataFrame] = None,
+        dynamic_sr: Optional[Dict[str, object]] = None,
     ) -> str:
         payload = {
             "symbol": symbol,
@@ -96,6 +97,7 @@ class PriceActionKnowledgeBase:
                 if nearest_supply_low is not None and nearest_supply_high is not None
                 else None
             ),
+            "dynamic_support_resistance": dynamic_sr or {},
             "ml_prediction": {
                 "bounce_probability": ml_win_rate,
                 "required_threshold": ml_threshold,

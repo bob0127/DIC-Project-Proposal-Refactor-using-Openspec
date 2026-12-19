@@ -110,6 +110,30 @@ class TestZoneEngine(unittest.TestCase):
         )
         self.assertEqual(flipped_zones[0].strength, ZoneStrength.FLIPPED)
 
+    def test_sma_levels(self):
+        # Construct an uptrend over 65 bars so SMA20 > SMA60
+        records = []
+        for i in range(65):
+            wave = (i % 10 - 5) * 1.5
+            base = 100.0 + i * 0.8 + wave
+            records.append(
+                {
+                    "timestamp": f"2026-01-{(i // 24) + 1:02d} {i % 24:02d}:00:00",
+                    "open": base - 0.5,
+                    "high": base + 2.0,
+                    "low": base - 2.0,
+                    "close": base + 0.5,
+                    "volume": 1000.0,
+                }
+            )
+        df = pd.DataFrame(records)
+        result = self.zone_engine.detect_zones(df, symbol="2330.TW", timeframe="1d")
+
+        # SMA20 and SMA60 computed
+        self.assertIn("SMA20", result.sma_levels)
+        self.assertIn("SMA60", result.sma_levels)
+        self.assertGreater(result.sma_levels["SMA20"], result.sma_levels["SMA60"])
+
 
 if __name__ == "__main__":
     unittest.main()

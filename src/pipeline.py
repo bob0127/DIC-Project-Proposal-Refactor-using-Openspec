@@ -221,6 +221,16 @@ class HybridTPAAgentPipeline:
                 risk_eval.brokerage_fee_twd = fees["brokerage_fee_twd"]
 
         # 6. Report Generation
+        dynamic_sr = {}
+        if zone_result.sma_levels:
+            dynamic_sr["sma_levels"] = zone_result.sma_levels
+            if "SMA20" in zone_result.sma_levels and "SMA60" in zone_result.sma_levels:
+                dynamic_sr["sma_alignment"] = (
+                    "bullish"
+                    if zone_result.sma_levels["SMA20"] >= zone_result.sma_levels["SMA60"]
+                    else "bearish"
+                )
+
         return ReportInterface.generate_report(
             symbol=norm_symbol,
             timeframe=timeframe,
@@ -230,4 +240,5 @@ class HybridTPAAgentPipeline:
             timestamp=timestamp,
             min_rr_ratio=self.risk_engine.min_rr_ratio,
             min_win_rate=self.risk_engine.min_win_rate,
+            dynamic_sr=dynamic_sr,
         )

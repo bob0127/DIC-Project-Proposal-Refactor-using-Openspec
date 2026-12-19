@@ -1,4 +1,4 @@
-from typing import List, Optional, Tuple
+from typing import Dict, List, Tuple
 import numpy as np
 import pandas as pd
 from src.engine.models import (
@@ -96,6 +96,21 @@ class ZoneEngine:
                 )
 
         return sorted(swing_points, key=lambda p: p.index)
+
+    @staticmethod
+    def compute_sma_levels(
+        df: pd.DataFrame, periods: Tuple[int, ...] = (20, 60)
+    ) -> Dict[str, float]:
+        """
+        Computes dynamic Simple Moving Average (SMA) support/resistance levels
+        (e.g., SMA20 monthly line and SMA60 quarterly line for TWSE daily charts).
+        """
+        closes = df["close"].values
+        levels: Dict[str, float] = {}
+        for p in periods:
+            if len(closes) >= p:
+                levels[f"SMA{p}"] = round(float(np.mean(closes[-p:])), 2)
+        return levels
 
     def detect_zones(
         self,
@@ -250,6 +265,7 @@ class ZoneEngine:
         active_supply = sorted(active_supply, key=lambda z: abs(current_price - z.price_low))
 
         swing_points = self.detect_swing_points(df)
+        sma_levels = self.compute_sma_levels(df, periods=(20, 60))
 
         return ZoneDetectionResult(
             symbol=symbol,
@@ -259,4 +275,5 @@ class ZoneEngine:
             demand_zones=active_demand,
             supply_zones=active_supply,
             swing_points=swing_points,
+            sma_levels=sma_levels,
         )

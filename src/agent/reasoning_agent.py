@@ -1,5 +1,5 @@
 import logging
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 import pandas as pd
 from pydantic import BaseModel, Field
 from src.agent.knowledge_base import PriceActionKnowledgeBase
@@ -164,6 +164,7 @@ class PlannerAgent:
         features: MLFeatureVector,
         ml_prediction: WinRatePrediction,
         recent_bars: Optional[pd.DataFrame],
+        dynamic_sr: Optional[Dict[str, object]] = None,
     ) -> AgentEvaluationResult:
         system_prompt = self.kb.get_cot_system_prompt()
         user_prompt = self.kb.format_market_context(
@@ -182,6 +183,7 @@ class PlannerAgent:
             volume_zscore=features.volume_zscore_20,
             demand_retests=target_zone.retest_count,
             recent_bars=recent_bars,
+            dynamic_sr=dynamic_sr,
         )
 
         raw_json = self.llm_client.generate_json(system_prompt, user_prompt)
@@ -223,6 +225,20 @@ class PlannerAgent:
         Executes 5-step Chain-of-Thought (CoT) reasoning to validate LONG or SHORT setups.
         """
         direction = direction.upper()
+        # Build dynamic SMA S/R summary (SMA20/SMA60) for alignment guardrail & LLM context
+        atr_safe = max(float(features.atr_14), current_price * 0.002)
+        dynamic_sr: Dict[str, object] = {}
+        confluence_notes: List[str] = []
+        sma20 = zone_result.sma_levels.get("SMA20") if zone_result.sma_levels else None
+        sma60 = zone_result.sma_levels.get("SMA60") if zone_result.sma_levels else None
+        if zone_result.sma_levels:
+            dynamic_sr["sma_levels"] = zone_result.sma_levels
+            for sma_name, sma_val in zone_result.sma_levels.items():
+                if abs(current_price - sma_val) <= 0.6 * atr_safe:
+                    confluence_notes.append(f"{sma_name} dynamic S/R confluence near ${sma_val:,.2f}")
+            if sma20 is not None and sma60 is not None:
+                dynamic_sr["sma_alignment"] = "bullish" if sma20 >= sma60 else "bearish"
+
         if direction == "SHORT":
             target_zone = zone_result.supply_zones[0] if zone_result.supply_zones else None
             opposing_zone = zone_result.demand_zones[0] if zone_result.demand_zones else None
@@ -243,6 +259,12 @@ class PlannerAgent:
                 features=features,
                 ml_prediction=ml_prediction,
             )
+            if not has_conflict and sma20 is not None and sma60 is not None and sma20 > sma60:
+                has_conflict = True
+                conflict_reason = (
+                    f"SMA20/SMA60 alignment filter: SMA20 (${sma20:,.2f}) > SMA60 (${sma60:,.2f}) "
+                    "indicates bullish regime; SHORT counter-trend setup rejected."
+                )
             reasoning_steps = [
                 f"Step 1 [Spatial Placement - SHORT]: Price at ${current_price:,.2f} vs Supply Zone {target_zone.zone_id} (${target_zone.price_low:,.2f} - ${target_zone.price_high:,.2f}).",
                 f"Step 2 [Candle Anatomy]: Upper wick ratio is {features.upper_wick_ratio:.1%}, Volume Z-score is {features.volume_zscore_20:+.2f} std.",
@@ -270,6 +292,7 @@ class PlannerAgent:
                         features=features,
                         ml_prediction=ml_prediction,
                         recent_bars=recent_bars,
+                        dynamic_sr=dynamic_sr,
                     )
                 except Exception as e:
                     logger.warning(f"LLM API call failed ({e}); falling back to deterministic CoT reasoner.")
@@ -279,7 +302,7 @@ class PlannerAgent:
             evidence = [
                 f"Price respects Supply Zone {target_zone.zone_id} [${target_zone.price_low:,.2f} - ${target_zone.price_high:,.2f}]",
                 f"XGBoost short rejection probability: {ml_prediction.bounce_probability:.1%}",
-            ]
+            ] + confluence_notes
             return AgentEvaluationResult(
                 approved=True,
                 reasoning_steps=reasoning_steps,
@@ -316,6 +339,12 @@ class PlannerAgent:
             features=features,
             ml_prediction=ml_prediction,
         )
+        if not has_conflict and sma20 is not None and sma60 is not None and sma20 < sma60:
+            has_conflict = True
+            conflict_reason = (
+                f"SMA20/SMA60 alignment filter: SMA20 (${sma20:,.2f}) < SMA60 (${sma60:,.2f}) "
+                "indicates bearish regime; LONG counter-trend setup rejected."
+            )
 
         if has_conflict:
             reasoning_steps.append(f"Step 4 [Conflict Check]: FAILED - {conflict_reason}")
@@ -341,6 +370,7 @@ class PlannerAgent:
                     features=features,
                     ml_prediction=ml_prediction,
                     recent_bars=recent_bars,
+                    dynamic_sr=dynamic_sr,
                 )
             except Exception as e:
                 logger.warning(f"LLM API call failed ({e}); falling back to deterministic CoT reasoner.")
@@ -353,6 +383,7 @@ class PlannerAgent:
         ]
         if has_pinbar:
             evidence.append(f"Bullish Pinbar rejection confirmed (lower wick: {features.lower_wick_ratio:.1%})")
+        evidence.extend(confluence_notes)
         evidence.append(
             f"XGBoost win-rate model predicts high bounce probability of {ml_prediction.bounce_probability:.1%}"
         )

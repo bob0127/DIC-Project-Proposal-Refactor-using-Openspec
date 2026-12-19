@@ -27,6 +27,7 @@ class HistoricalDatasetBuilder:
         tp_atr_mult: float = 1.5,
         step: int = 1,
         exit_next_day: bool = False,
+        exit_same_day: bool = False,
         round_trip_cost_pct: float = 0.0032,  # 0.15% day-trade tax + ~0.17% brokerage
     ):
         self.zone_engine = zone_engine or ZoneEngine(swing_window=4, impulse_threshold_mult=1.3)
@@ -38,6 +39,7 @@ class HistoricalDatasetBuilder:
         self.tp_atr_mult = tp_atr_mult
         self.step = step
         self.exit_next_day = exit_next_day
+        self.exit_same_day = exit_same_day
         self.round_trip_cost_pct = round_trip_cost_pct
 
     def build_from_dataframe(
@@ -90,14 +92,26 @@ class HistoricalDatasetBuilder:
 
             tp = entry + self.tp_atr_mult * atr
 
-            # 3. Walk forward over [t+1 .. t+horizon] (or forced T+1 next-day exit)
-            entry_date = pd.Timestamp(timestamps[t]).date()
+            # 3. Walk forward over [t+1 .. t+horizon] (or forced same-day / T+1 exit)
+            entry_ts = pd.Timestamp(timestamps[t])
+            entry_date = entry_ts.date()
+            if self.exit_same_day and (entry_ts.hour > 13 or (entry_ts.hour == 13 and entry_ts.minute >= 0)):
+                # Skip entries right at/after 13:00 in day-trade mode (no time before 13:20 close)
+                continue
+
             label: Optional[int] = None
             last_k = min(t + self.forward_horizon, len(df) - 1)
             for k in range(t + 1, last_k + 1):
                 bar_low = float(lows[k])
                 bar_high = float(highs[k])
-                bar_date = pd.Timestamp(timestamps[k]).date()
+                bar_ts = pd.Timestamp(timestamps[k])
+                bar_date = bar_ts.date()
+
+                if self.exit_same_day and bar_date > entry_date:
+                    # Force-close at previous bar's close (last bar of entry day)
+                    eod_close = float(closes[k - 1])
+                    label = 1 if eod_close > entry * (1.0 + self.round_trip_cost_pct) else 0
+                    break
 
                 hit_sl = bar_low <= sl
                 hit_tp = bar_high >= tp
@@ -112,6 +126,11 @@ class HistoricalDatasetBuilder:
                     label = 0
                     break
 
+                if self.exit_same_day and (bar_ts.hour > 13 or (bar_ts.hour == 13 and bar_ts.minute >= 15)):
+                    eod_close = float(closes[k])
+                    label = 1 if eod_close > entry * (1.0 + self.round_trip_cost_pct) else 0
+                    break
+
                 # Mandatory T+1 next-day exit during training if exit_next_day=True
                 if self.exit_next_day:
                     if timeframe in ("1d", "1wk") or bar_date > entry_date:
@@ -119,10 +138,13 @@ class HistoricalDatasetBuilder:
                         label = 1 if next_day_close > entry * (1.0 + self.round_trip_cost_pct) else 0
                         break
 
-            # Vertical barrier timeout: positive return vs negative return
+            # Vertical barrier timeout: positive net return vs negative
             if label is None:
                 horizon_close = float(closes[last_k])
-                label = 1 if horizon_close > entry else 0
+                if self.exit_same_day:
+                    label = 1 if horizon_close > entry * (1.0 + self.round_trip_cost_pct) else 0
+                else:
+                    label = 1 if horizon_close > entry else 0
 
             feature_rows.append(feat_vec.to_model_dict())
             labels.append(label)

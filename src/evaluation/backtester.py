@@ -282,6 +282,7 @@ class BacktestBenchmark:
         direction: str = "AUTO",
         day_trade_mode: bool = False,
         short_force_close_hhmm: str = "13:20",
+        use_tod_filter: bool = True,
     ) -> BacktestMetrics:
         """
         True walk-forward simulation calling HybridTPAAgentPipeline bar-by-bar
@@ -401,8 +402,13 @@ class BacktestBenchmark:
                 continue
 
             equity_curve.append(equity)
+            hhmm = (curr_ts.hour, curr_ts.minute)
+            # Intraday Time-of-Day filter: skip 09:00 opening chaos and 11:00-12:30 midday chop
+            if day_trade_mode and use_tod_filter:
+                if hhmm < (9, 15) or ((11, 0) <= hhmm < (12, 30)):
+                    continue
             # Avoid opening intraday SHORT right at/after 13:05
-            if day_trade_mode and (curr_ts.hour, curr_ts.minute) >= (13, 5) and direction.upper() == "SHORT":
+            if day_trade_mode and hhmm >= (13, 5) and direction.upper() == "SHORT":
                 continue
 
             pipeline.account_balance = equity

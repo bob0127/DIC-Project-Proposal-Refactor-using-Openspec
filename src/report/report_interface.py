@@ -44,6 +44,7 @@ class StructuredDecisionReport(BaseModel):
     breakeven_price: float = 0.0
     trailing_activation_price: float = 0.0
     trailing_stop_distance: float = 0.0
+    dynamic_sr: Dict[str, Any] = Field(default_factory=dict)
     markdown_report: str
 
 
@@ -63,6 +64,7 @@ class ReportInterface:
         timestamp: Optional[str] = None,
         min_rr_ratio: float = 2.0,
         min_win_rate: float = 0.65,
+        dynamic_sr: Optional[Dict[str, Any]] = None,
     ) -> StructuredDecisionReport:
         ts = timestamp or datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -129,6 +131,16 @@ class ReportInterface:
                 f"- **TWSE Fee & Halved Tax Estimate**: Day-Trade Tax `0.15%` (`${risk_eval.day_trade_tax_twd:,.2f}`) vs. Standard `0.30%` (`${risk_eval.overnight_tax_twd:,.2f}`) | **Tax Saved**: `${risk_eval.day_trade_tax_saved_twd:,.2f}` | Est. Brokerage: `${risk_eval.brokerage_fee_twd:,.2f}`"
             )
 
+        if dynamic_sr:
+            sr_parts = []
+            for sma_k, sma_v in (dynamic_sr.get("sma_levels") or {}).items():
+                sr_parts.append(f"{sma_k} `${sma_v:,.2f}`")
+            sma_align = dynamic_sr.get("sma_alignment")
+            if sma_align:
+                sr_parts.append(f"Alignment: `{sma_align}`")
+            if sr_parts:
+                md_lines.append("- **Dynamic SMA Regime**: " + " | ".join(sr_parts))
+
         md_lines.extend(["", "## 2. Evidence Chain & Price Action Reasoning"])
 
         if status == "APPROVED":
@@ -176,5 +188,6 @@ class ReportInterface:
             breakeven_price=risk_eval.breakeven_price,
             trailing_activation_price=risk_eval.trailing_activation_price,
             trailing_stop_distance=risk_eval.trailing_stop_distance,
+            dynamic_sr=dynamic_sr or {},
             markdown_report=markdown_report,
         )
