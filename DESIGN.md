@@ -1,6 +1,6 @@
 # Hybrid TPA-Agent - System Design Document (系統設計文件)
 
-> **文件版本 (Version)**：`v1.6.0`  
+> **文件版本 (Version)**：`v1.7.0`  
 > **最後更新 (Last Updated)**：`2026-12-19`  
 > **開發規範 (Methodology)**：OpenSpec Spec-Driven Development (`v2.0.0`)
 
@@ -54,6 +54,7 @@
 | **[4.1]** | Decision & Risk Engine | `src/risk/risk_engine.py` | `RiskManagementEngine` 支援 `evaluate_long_setup` 與 `evaluate_short_setup`（做空 `13:20` 強制平倉）、兩段式 ATR 移動停利（`update_trailing_stop`：1.0R 保本 + 1.5R 啟動 1.2x ATR 移動追蹤）、多單續漲留倉評估（`evaluate_long_continuation`）、理想進場價計算與當沖證交稅減半試算（`calculate_tw_fees`）。 |
 | **[4.2]** | Structured Report Interface | `src/report/report_interface.py` | `ReportInterface` 合成 `StructuredDecisionReport`（含 `reasoning_mode`、`dynamic_sr` `SMA20`/`SMA60` 狀態、`overnight_hold_advice`、`force_close_rule`、稅費減半試算與 Markdown 簡報）。 |
 | **[Eval]** | Walk-Forward Backtester | `src/evaluation/backtester.py` | `BacktestBenchmark` 逐根無前視偏差回測（支援 `day_trade_mode` 多空雙向當沖、`13:20` 空單強制平倉、`use_tod_filter` 盤中時段濾網跳過 `09:00` 與 `11:00–12:30` 開新倉、以及節省稅金統計），對比 SMA 9/21、Pure ML 與 Hybrid TPA-Agent。 |
+| **[Exec]** | Execution & Notification Bot | `src/execution/`<br>`run_bot.py` | 統一執行介面 `BrokerInterface`（`notify` / `paper` / `live` 三模式切換）；`PaperBroker` 以 SQLite 持久化模擬帳戶、重用 `RiskManagementEngine` 處理兩段式 ATR 移動停利、當沖/留倉稅費與 `13:20` 空單強制平倉及熔斷上限；`DiscordNotifier` 發送 Embed 推播；`ShioajiBrokerStub` 預留未來永豐金台股 API 實盤串接。 |
 
 ---
 
@@ -179,7 +180,7 @@ Output: Actionable Trading Setup & Decision Report R
 | **盤中時段濾網 (ToD)** | 啟用 `use_tod_filter`（跳過 `09:00` 與 `11:00–12:30`） | 全時段開新倉或僅做早盤 (`< 11:00`) | 12 檔 `15m` 實測顯示，跳過開盤亂流與午盤量縮盤整讓平均報酬 `+0.20% -> +1.22%`（PF `1.40 -> 1.51`、DD `6.07% -> 5.24%`）；只做早盤會錯失尾盤趨勢（`-0.77%`）。 |
 | **日線 MTF SMA 與 15m XGB** | 保留 `1d` XGBoost (`tw_stock_xgb.json`) 為預設；另建 `15m` 專訓模型供對照 | 強制覆蓋為 1 個月 `15m` XGB 或二元勝率 `15m` Hybrid XGB | 30 檔 60 天（31,812 根）15m 實測顯示，**R-Weighted** 對齊模型（`tw_hybrid_15m_rweighted_xgb.json`）可修正二元勝率模型的報酬排序反轉並降低回撤（DD `5.32%` vs `5.72%`），但因 15m 僅 60 天歷史，總報酬（`+45.45%`）仍略低於 3 年日線模型（`+57.65%`）。 |
 | **15m ML 訓練目標對齊** | Hybrid 場景採 `R-Weighted`（`\|R\|` 加權）；Pure ML 場景採 `exit_same_day=True` + 成本 | Hybrid 直接套用二元 `net_ret > 0` 勝率分類 | 未加權二元分類偏好低波動保本單（`atr_pct` 佔 `0.168`），出現「勝率升但單筆虧損擴大」的反轉；改用 `Big-R (≥+1.0R)` 或 `R-Weighted` 後，樣本外 `AvgNetR` 與機率呈嚴格單調遞增。 |
-| **執行機制** | Human-in-the-Loop (HITL) 輔助 | 全自動 API 高頻無人跟單 | 避免突發黑天鵝事件與 API 斷流導致重大穿倉，由操盤手保有最終確認權。 |
+| **執行機制** | 統一 `BrokerInterface` 漸進式切換（`notify` → `paper` → `live`） | 直接無人全自動實盤 API 下單 | 先透過 `notify` 與 `PaperBroker` + Discord Webhook 在真實盤中驗證訊號、滑價、移動停利與稅費，並保留熔斷護欄（最大持倉數／單日最大虧損），待申請券商 API（如永豐金 Shioaji）後無縫替換 `ShioajiBrokerStub`。 |
 
 ### 5.1 30 檔高周轉率台股 15m XGBoost 目標對齊消融實驗（OOS：`2026-11-30` → `2026-12-18`）
 
@@ -221,3 +222,4 @@ Output: Actionable Trading Setup & Decision Report R
 | **v1.5.2** | `2026-12-19` | Hybrid TPA-Agent Team | **趨勢線消融實驗與 `SMA20/60` 多空排列護欄**：經 12 檔 `15m` 當沖 A/B 對照驗證後移除無效的趨勢線（Trendline）偵測，保留 `SMA20`/`SMA60` 並正式接進 `PlannerAgent` 確定性護欄（`LONG` 阻擋 `SMA20 < SMA60`、`SHORT` 阻擋 `SMA20 > SMA60`）。7 檔當沖基準平均報酬由 `-0.93%` 提升至 **`+2.93%`**（PF `0.99 -> 1.43`、Max DD `7.72% -> 5.71%`、5/7 檔獲利），測試擴增至 30/30 全數通過。 |
 | **v1.5.3** | `2026-12-19` | Hybrid TPA-Agent Team | **盤中時段濾網（`use_tod_filter`）與 MTF / 15m XGBoost 消融實測**：於 `BacktestBenchmark.run_hybrid_tpa()` 當沖模式新增 `use_tod_filter=True`（跳過 `09:00` 與 `11:00–12:30` 開新倉）。12 檔消融平均報酬 `+0.20% -> +1.22%`（PF `1.40 -> 1.51`、DD `6.07% -> 5.24%`）；7 檔正式基準 PF `1.44`、DD `5.62%`、平均報酬 `+1.69%`（`2330.TW` `+7.17%`、`2303.TW` `+9.71%`、`2891.TW` `+9.75%`）。並記錄 15m XGBoost 與日線 MTF SMA 驗證結論於權衡矩陣，30/30 測試全數通過。 |
 | **v1.6.0** | `2026-12-19` | Hybrid TPA-Agent Team | **30 檔高周轉率台股 15m XGBoost 與 R 倍數對齊實驗**：於 `HistoricalDatasetBuilder` 新增 `exit_same_day` 參數（`13:15` 強制平倉 + 當沖成本）；抓取 30 檔 60 天 15m K 線（31,812 根）並新增 `train_tw_daytrade_15m.py`、`train_tw_15m_matched.py`、`train_tw_hybrid_15m.py` 與 `train_tw_hybrid_15m_bigr.py`。Pure ML 場景 `tw_daytrade_15m_xgb.json` 由 `-293.31%` 翻正至 **`+20.00%`**；Hybrid 場景 `tw_hybrid_15m_rweighted_xgb.json` 修正報酬排序反轉並達到 **`+45.45%`**（DD **`5.32%`**），保留 `tw_stock_xgb.json`（`+57.65%`）作為 Hybrid 預設模型。同步更新 `DESIGN.md`、`README.md` 與 `Hybrid_TPA_Agent.tex`。 |
+| **v1.7.0** | `2026-12-19` | Hybrid TPA-Agent Team | **台股自動通知與模擬下單機器人（Discord Webhook）**：新增 `src/execution/` 模組（`models.py`、`broker_interface.py`、`discord_notifier.py`、`paper_broker.py`、`bot_runner.py`）與 `run_bot.py` CLI。支援 `notify` 推播、`paper` 模擬下單（SQLite 持久化、兩段式移動停利、當沖/留倉稅費、`13:20` 空單強制平倉、訊號去重、最大持倉與單日虧損熔斷），並預留 `ShioajiBrokerStub` 供未來永豐金 API 串接。已完成 Discord Webhook 實測連線，單元測試擴增至 **39/39 全數通過**。 |

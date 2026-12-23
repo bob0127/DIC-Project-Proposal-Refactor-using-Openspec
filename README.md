@@ -7,7 +7,7 @@
 [![OpenSpec Spec-Driven](https://img.shields.io/badge/OpenSpec-Spec--Driven%20v2.0-blue.svg)](./openspec)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-green.svg)](https://www.python.org/)
 [![XGBoost](https://img.shields.io/badge/ML-XGBoost-orange.svg)](https://xgboost.readthedocs.io/)
-[![Tests](https://img.shields.io/badge/Unit%20Tests-30%20Passed-brightgreen.svg)](#測試與規範驗證-testing--validation)
+[![Tests](https://img.shields.io/badge/Unit%20Tests-39%20Passed-brightgreen.svg)](#測試與規範驗證-testing--validation)
 [![IEEE Paper](https://img.shields.io/badge/Paper-IEEEtran%20LaTeX-informational.svg)](./Hybrid_TPA_Agent.tex)
 
 ---
@@ -130,6 +130,7 @@ D:\AIoT_final_project\
 ├── requirements.txt                           # Python 相依套件清單
 ├── .env.example                               # LLM API Key 設定範本 (複製為 .env 使用)
 ├── analyze_stock.py                           # ⭐ 互動式 / CLI 任意股票代碼分析工具
+├── run_bot.py                                 # ⭐ 台股自動通知 / 模擬下單機器人 CLI (Discord Webhook)
 ├── run_demo.py                                # 台股多標的端到端展示與 2330.TW 回測腳本
 ├── models/
 │   ├── tw_stock_xgb.json                      # 8 檔台股三年日線訓練之預設 XGBoost 模型
@@ -154,8 +155,9 @@ D:\AIoT_final_project\
 │   ├── agent/                                 # [Layer 3] 價格行為知識庫、LLM REST 客戶端 & CoT 推理
 │   ├── risk/                                  # [Layer 4.1] 動態 ATR 停損停利與倉位管理
 │   ├── report/                                # [Layer 4.2] 結構化 JSON & Markdown 決策報告介面
-│   └── evaluation/                            # Walk-Forward 歷史回測基準評估引擎
-├── tests/                                     # 30 項單元與端到端整合測試套件
+│   ├── evaluation/                            # Walk-Forward 歷史回測基準評估引擎
+│   └── execution/                             # [Exec] Broker 抽象層、PaperBroker、DiscordNotifier & 排程機器人
+├── tests/                                     # 39 項單元與端到端整合測試套件
 └── openspec/                                  # OpenSpec 規範驅動開發 (Spec-Driven) 文件與規格
 ```
 
@@ -221,12 +223,29 @@ python -m scripts.train_tw_daytrade_15m --period 60d
 python -u -m scripts.train_tw_hybrid_15m_bigr
 ```
 
+### 5. 台股自動通知與模擬下單機器人 (`run_bot.py` + Discord Webhook)
+在 `.env` 設定 `DISCORD_WEBHOOK_URL`（參考 `.env.example`），即可啟用 `notify`（僅推播）或 `paper`（SQLite 模擬帳戶 + 兩段式移動停利 + 當沖稅費 + `13:20` 空單強制平倉 + 熔斷保護）模式，並預留 `ShioajiBrokerStub` 供未來串接永豐金真實 API：
+```powershell
+# 測試 Discord Webhook 連線
+python run_bot.py --test-discord
+
+# 單次掃描：僅通知 / 模擬下單
+python run_bot.py --mode notify --symbols 2330,2317,2603 --once
+python run_bot.py --mode paper --symbols 2330,2317,2603,2891,2303 --once
+
+# 台股盤中 (09:00–13:30 Asia/Taipei) 每 15 分鐘持續監控，收盤後推送每日摘要
+python run_bot.py --mode paper --interval 900 --loop
+
+# 查詢模擬帳戶餘額、損益與未平倉部位
+python run_bot.py --status
+```
+
 ---
 
 ## 🧪 測試與規範驗證 (Testing & Validation)
 
 ```powershell
-# 執行全部 30 項單元與整合測試
+# 執行全部 39 項單元與整合測試
 python -m unittest discover tests
 
 # 檢查 OpenSpec 規範狀態與嚴格驗證
